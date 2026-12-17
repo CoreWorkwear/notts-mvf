@@ -4,6 +4,7 @@ import Sheet from './Sheet'
 import Toast from './Toast'
 import ImageUpload from './ImageUpload'
 import { supabase } from '../lib/supabase'
+import { saveProfilePhoto } from '../lib/storage'
 import { teamLabel } from '../lib/teams'
 import { MIN_PASSWORD, POSITIONS } from '../lib/constants'
 import { validatePlayer, diffMemberships, isSelf } from '../lib/players'
@@ -45,6 +46,9 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
   const [invalid, setInvalid] = useState(new Set())
   const clearInvalid = (k) => setInvalid((s) => { if (!s.has(k)) return s; const n = new Set(s); n.delete(k); return n })
   const formRef = useRef(null)
+  // The headshot this form last saved, so a second upload in the same sitting
+  // clears the first rather than the one the sheet opened with.
+  const photoRef = useRef(null)
 
   // On a failed save, jump to (and focus) the first flagged field.
   useEffect(() => {
@@ -56,6 +60,7 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
   useEffect(() => {
     if (!open) return
     setError(null); setNotice(null); setPassword(''); setInvalid(new Set())
+    photoRef.current = player?.photo_url ?? null
     setFirstName(player?.first_name ?? '')
     setLastName(player?.last_name ?? '')
     setEmail(player?.email ?? '')
@@ -101,6 +106,9 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
       const { data, error } = await supabase.functions.invoke('admin-delete-player', { body: { id: player.id } })
       if (error) throw error
       if (data?.error) throw new Error(data.error)
+      // Deleted, but something was left behind (their photo files): say so
+      // rather than close on a clean-looking success.
+      if (data?.warning) { onSaved(); throw new Error(data.warning) }
       onSaved(); onClose()
     } catch (err) {
       setError(err.message || 'Could not delete the player.')
@@ -241,13 +249,17 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
         {!adding && (
           <div className="field">
             <label className="label">Headshot</label>
+            {/* Into the player's OWN folder, like a self-upload: that is what
+                lets the file be found and removed when they change it or are
+                deleted. A flat players/<file> has no owner in its name. */}
             <ImageUpload
-              folder="players" shape="round" maxDim={512}
+              folder={`players/${player.id}`} shape="round" maxDim={512}
               current={player?.photo_url}
               label={player?.photo_url ? 'Replace headshot' : 'Add headshot'}
               onUploaded={async (url) => {
-                const { error } = await supabase.from('profiles').update({ photo_url: url }).eq('id', player.id)
+                const { error } = await saveProfilePhoto(player.id, url, photoRef.current)
                 if (error) setError(error.message)
+                else photoRef.current = url
               }}
             />
           </div>

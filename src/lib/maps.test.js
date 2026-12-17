@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { osmEmbedUrl, directionsUrl, mapSearchUrl } from './maps'
+import { osmEmbedUrl, directionsUrl, mapSearchUrl, w3wUrl } from './maps'
 
 describe('osmEmbedUrl', () => {
   test('builds a bbox + marker around the point', () => {
@@ -34,3 +34,23 @@ describe('mapSearchUrl', () => {
     expect(mapSearchUrl({})).toBeNull()
   })
 })
+
+describe('w3wUrl', () => {
+  test('links a typed three-word address, with or without its slashes', () => {
+    expect(w3wUrl('///filled.count.soap')).toBe('https://what3words.com/filled.count.soap')
+    expect(w3wUrl(' filled.count.soap ')).toBe('https://what3words.com/filled.count.soap')
+  })
+
+  // The fixture screen dropped the typed value straight into the path, so a
+  // "?" or "/" in it chose a different page on that site.
+  test('whatever was typed stays one path segment', () => {
+    expect(w3wUrl('///a.b.c?utm=x#frag')).toBe('https://what3words.com/a.b.c%3Futm%3Dx%23frag')
+    expect(w3wUrl('///../business/login')).toBe('https://what3words.com/..%2Fbusiness%2Flogin')
+    expect(new URL(w3wUrl('///a.b.c/../../x')).pathname.split('/')).toHaveLength(2)
+  })
+
+  test('nothing typed, nothing linked', () => {
+    for (const empty of [null, undefined, '', '   ', '///', 42]) expect(w3wUrl(empty)).toBeNull()
+  })
+})
+

@@ -13,7 +13,7 @@ import { setPinnedImage } from '../hooks/useFixtures'
 import WeatherStrip from './WeatherStrip'
 import TabBar from './TabBar'
 import { inForecastWindow } from '../lib/weather'
-import { osmEmbedUrl, directionsUrl, mapSearchUrl } from '../lib/maps'
+import { osmEmbedUrl, directionsUrl, mapSearchUrl, w3wUrl } from '../lib/maps'
 import { teamLabel, teamMatchName } from '../lib/teams'
 import LineupBoard from './LineupBoard'
 import { respondBlockCopy, squadIds } from '../lib/players'
@@ -105,7 +105,7 @@ export default function FixtureDetail({ open, onClose, fixture, isAdmin, blockRe
     }
     onChanged?.()
   }
-  const w3wUrl = f.w3w ? `https://what3words.com/${f.w3w.replace(/^\/+/, '')}` : null
+  const w3wLink = w3wUrl(f.w3w)
   const mapEmbed = osmEmbedUrl(f.venue_lat, f.venue_lng)
   const dirUrl = directionsUrl({ lat: f.venue_lat, lng: f.venue_lng, address: f.address, venue: f.venue })
   const mapsUrl = mapSearchUrl({ lat: f.venue_lat, lng: f.venue_lng, address: f.address, venue: f.venue })
@@ -171,9 +171,9 @@ export default function FixtureDetail({ open, onClose, fixture, isAdmin, blockRe
             <iframe className="venue-map mt-3" src={mapEmbed} title={`Map of ${f.venue}`} loading="lazy" />
           )}
           <div className="row gap-2 mt-3 venue-actions">
-            {dirUrl && <a className="btn btn-primary grow" href={dirUrl} target="_blank" rel="noreferrer">Get directions</a>}
-            {mapsUrl && <a className="btn btn-ghost grow" href={mapsUrl} target="_blank" rel="noreferrer">Open in Maps</a>}
-            {w3wUrl && <a className="btn btn-ghost grow" href={w3wUrl} target="_blank" rel="noreferrer">{f.w3w}</a>}
+            {dirUrl && <a className="btn btn-primary grow" href={dirUrl} target="_blank" rel="noopener noreferrer">Get directions</a>}
+            {mapsUrl && <a className="btn btn-ghost grow" href={mapsUrl} target="_blank" rel="noopener noreferrer">Open in Maps</a>}
+            {w3wLink && <a className="btn btn-ghost grow" href={w3wLink} target="_blank" rel="noopener noreferrer">{f.w3w}</a>}
           </div>
 
           {isAdmin && photoAssets.length > 0 && (

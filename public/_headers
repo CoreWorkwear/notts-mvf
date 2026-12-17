@@ -15,9 +15,24 @@
   # change of host and are asserted by src/security.test.js rather than assumed.
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  # Nothing in the app uses these, so deny them outright rather than leave the
-  # decision to whatever a future embedded page asks for.
-  Permissions-Policy: accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  # A window this app opens, or one that opens it, gets no handle on the other.
+  # Nothing here uses one: the WhatsApp share opens with noopener, and Stripe
+  # Checkout is a same-tab redirect, not a pop-up.
+  Cross-Origin-Opener-Policy: same-origin
+  # A members' app: the sign-in screen is all a search engine could ever see,
+  # and there is no reason for it, or a preview deployment, to be listed.
+  # public/robots.txt deliberately does NOT disallow crawling, because a
+  # crawler has to fetch a page to be told noindex.
+  X-Robots-Tag: noindex
+  # Deny what the app does not use, rather than leave the decision to whatever
+  # a future embedded page asks for. accelerometer and gyroscope are the two it
+  # DOES use, for itself only: the poster hero's tilt (src/hooks/useDeviceTilt.js)
+  # listens for deviceorientation, and Chromium delivers no such event to a
+  # document whose policy denies either sensor. With both set to () the tilt was
+  # dead on every Android phone, silently. (self) keeps the OpenStreetMap frame
+  # and anything else embedded shut out. src/security.test.js holds this line to
+  # what the code uses.
+  Permissions-Policy: accelerometer=(self), camera=(), display-capture=(), geolocation=(), gyroscope=(self), magnetometer=(), microphone=(), payment=(), usb=()
   # Content Security Policy — the backstop under everything else. Several URL
   # columns are admin-typed and rendered as <img src>/<a href>, and the repo is
   # public, so a rogue or compromised manager account is the threat this closes:
@@ -33,16 +48,24 @@
   #                element and a static host can't mint a per-response nonce.
   #                React's style={{…}} props set CSSOM properties and are not
   #                covered by CSP at all.
-  #   img-src      self + the Supabase storage origin. Every image column
-  #                (profiles.photo_url, sponsors.logo_url, opponents.badge_url,
-  #                clubs.crest_url, media_assets.url, results.motm_photo_url)
-  #                is constrained to that bucket at the DB by migrations 0035
-  #                and 0037 — this is the same rule enforced a second time in
-  #                the browser. data:/blob: are for the client-side resize in
-  #                src/lib/storage.js, which reads a picked file as a data URL.
-  #   connect-src  Supabase (REST/auth/storage/functions, wss for realtime) plus
-  #                the three keyless APIs in src/lib/{weather,geocode}.js.
+  #   img-src      self + THIS club's two Supabase projects, by name: live
+  #                (vgeosccpwsdosbcnpcve) and staging (mqmvnmbsyvwrxlnlgive).
+  #                Every image column (profiles.photo_url, sponsors.logo_url,
+  #                opponents.badge_url, clubs.crest_url, media_assets.url,
+  #                results.motm_photo_url) is held to the same two projects at
+  #                the DB by media_url_ok() (migration 0039 J) — this is that
+  #                rule enforced a second time in the browser. data:/blob: are
+  #                for the client-side resize in src/lib/storage.js.
+  #   connect-src  the same two projects (REST/auth/storage/functions, wss for
+  #                realtime) plus the three keyless APIs in
+  #                src/lib/{weather,geocode}.js.
+  #                NOT https://*.supabase.co: anyone can create a Supabase
+  #                project, so the wildcard let an injected script post what it
+  #                read to a project of its author's. A new project (or a new
+  #                ref for an old one) has to be added here AND to
+  #                media_url_ok(); src/security.test.js fails until the two
+  #                lists match.
   #   frame-src    the OpenStreetMap venue embed in FixtureDetail.jsx.
   #   frame-ancestors/base-uri/object-src/form-action are shut: the app is never
   #     framed, never rebases its URLs, embeds no plugins and posts no forms.
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-Z3qUCcocPRiZBqQpzPplwFJ5E+ASJ3s+NYYpZMAcbt8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.postcodes.io; frame-src https://www.openstreetmap.org; worker-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-Z3qUCcocPRiZBqQpzPplwFJ5E+ASJ3s+NYYpZMAcbt8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vgeosccpwsdosbcnpcve.supabase.co https://mqmvnmbsyvwrxlnlgive.supabase.co; font-src 'self'; connect-src 'self' https://vgeosccpwsdosbcnpcve.supabase.co wss://vgeosccpwsdosbcnpcve.supabase.co https://mqmvnmbsyvwrxlnlgive.supabase.co wss://mqmvnmbsyvwrxlnlgive.supabase.co https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.postcodes.io; frame-src https://www.openstreetmap.org; worker-src 'self'; manifest-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests

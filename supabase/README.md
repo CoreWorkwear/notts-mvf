@@ -3,7 +3,7 @@
 Run order (SQL editor, top to bottom), each as its own run:
 
 1. `migrations/0001_init_schema_and_rls.sql` — tables, helpers, triggers, RLS, grants.
-2. every later numbered migration in order, `0002_*` … `0058_*`, each as its own
+2. every later numbered migration in order, `0002_*` … `0060_*`, each as its own
    run. They are cumulative and the order matters. **Never re-run a migration
    older than the newest one already applied.** Several of them `alter policy`
    in place (0031 above all), so replaying one silently puts back policy bodies
@@ -46,6 +46,36 @@ half time not recorded) and adds a both-or-neither CHECK. It changes no rows.
 **Run it before the build that ships with it goes live** (safe: the old build
 never writes NULL). The other order works for a new result but refuses a save
 that *clears* a half time already stored. T46 in step 4 checks it landed.
+
+`0059_photo_removal_metadata_and_payments.sql` closes the December 2026 review
+items that live in the database. After applying it, re-run step 4, where
+T47–T49 check it landed. It does three things:
+
+- **Photos can be removed.** A member may delete files from their own
+  `players/<their id>/` folder. The media bucket is public, so a replaced or
+  deleted player's headshot stayed downloadable until something removed the
+  file, and nothing did. Deploy **`admin-delete-player` from the same commit**
+  (it clears a deleted player's folder) and ship the matching frontend (it
+  clears a replaced photo).
+- **Phone and date of birth come out of the login token.** They were left in
+  `auth.users.raw_user_meta_data`, which Auth copies into every access token.
+  They stay in `profile_private`. The migration cleans the existing accounts
+  and prints how many; it stops, changing nothing, if any account has a phone
+  in its metadata but no `profile_private` row.
+- **`payments` is own-row for a member, club-wide for a manager.** It was
+  readable by every signed-off member.
+
+`0060_search_path_and_w3w_limit.sql` is the low-priority half of the same
+review and stands alone (no app or function change depends on it). It appends
+`pg_temp` to the `search_path` of every function in `public`, so a temporary
+table can never be read in place of a real one by a `security definer`
+function, and gives `fixtures.w3w` the 120-character ceiling
+`training_sessions.w3w` already had. T50 and T51 check it; T50 also fails for
+any definer function added later without `pg_temp` in its path.
+
+Files left behind before this change are cleared with
+`node scripts/sweep-player-photos.mjs` (dry run by default, `--delete` to
+remove; it needs the service-role key, so run it from your own machine).
 
 Migrations 0041 and 0042 add Training sessions, replies, club notices and push delivery records. Run `tests/training_test.sql` against an isolated test database after the migrations. Its synthetic accounts and activity roll back. Migration 0043 configures dispatch scheduling. See [the release and rollback procedure](../Docs/mobile-ux/TRAINING-RELEASE.md) and [Edge Function setup](functions/README.md) before enabling push.
 

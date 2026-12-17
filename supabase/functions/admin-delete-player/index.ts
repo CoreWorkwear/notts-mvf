@@ -5,6 +5,11 @@
 // (snapshotted from the profile where they were empty) and the profile link
 // goes null.
 //
+// Their photo goes too. The media bucket is public, so a headshot left behind
+// stays downloadable at its URL after the account is gone: once the profile is
+// deleted, everything in players/<their id>/ is removed, plus an older flat
+// players/<file> headshot when nothing else points at it (_shared/media.js).
+//
 // The anonymise + delete is ONE database transaction — the security-definer
 // RPC anonymise_and_delete_profile (migration 0035), callable by the service
 // role only. It used to be five unchecked statements followed by the delete,
@@ -19,15 +24,12 @@ import { mkLog, internalErrorBody } from '../_shared/log.js'
 import { requireActiveAdmin } from '../_shared/auth.js'
 import { validateUuid } from '../_shared/validate.js'
 import { decideDeleteTarget, mapDeleteRpcError, removeLoginOrBlock } from '../_shared/players.js'
-
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Expose-Headers': 'x-request-id',
-}
+import { purgePlayerMedia } from '../_shared/media.js'
+import { corsHeaders } from '../_shared/cors.js'
 
 Deno.serve(async (req) => {
+  // Per request: only the app's own origins are named (see _shared/cors.js).
+  const cors = corsHeaders(req)
   const log = mkLog('admin-delete-player', req)
   const json = (o: unknown, status = 200) =>
     new Response(JSON.stringify(o), { status, headers: { ...cors, 'content-type': 'application/json', 'x-request-id': log.id } })
@@ -63,7 +65,7 @@ Deno.serve(async (req) => {
 
     // Never delete another manager here (the RPC refuses too; this gives the
     // friendly message first). A failed read is an error, not "not an admin".
-    const { data: target, error: tgtErr } = await admin.from('profiles').select('role').eq('id', id.value).maybeSingle()
+    const { data: target, error: tgtErr } = await admin.from('profiles').select('role, photo_url').eq('id', id.value).maybeSingle()
     if (tgtErr) {
       log.error('target_read_failed', { caller, target: id.value, code: tgtErr.code, message: tgtErr.message, ms: log.elapsed() })
       return json(internalErrorBody(log.id), 500)
@@ -102,8 +104,27 @@ Deno.serve(async (req) => {
     }
     if (gone.retried) log.warn('auth_delete_retried', { caller, target: id.value })
 
-    log.info('done', { caller, target: id.value, ...(result as Record<string, unknown>), ms: log.elapsed() })
-    return json({ ok: true, requestId: log.id, ...(result as Record<string, unknown>) })
+    // 3) Remove their photo files. Last, and never fatal: the account is gone
+    //    either way, and a failure is logged with the folder to clear by hand
+    //    (scripts/sweep-player-photos.mjs).
+    const bucket = admin.storage.from('media')
+    const media = await purgePlayerMedia({
+      profileId: id.value,
+      photoUrl: (target as any)?.photo_url ?? null,
+      list: (folder: string) => bucket.list(folder, { limit: 1000 }),
+      remove: (paths: string[]) => bucket.remove(paths),
+      isReferenced: async (base: string) => {
+        const { count, error } = await admin.from('profiles').select('id', { count: 'exact', head: true }).like('photo_url', base + '%')
+        if (error) throw error
+        return (count ?? 0) > 0
+      },
+    })
+    if (!media.ok) log.error('media_purge_failed', { caller, target: id.value, reason: media.reason, removed: media.removed })
+    const warning = media.ok ? undefined
+      : `Player deleted, but their photo files could not all be removed. Tell the club developer and quote this reference: ${log.id}`
+
+    log.info('done', { caller, target: id.value, ...(result as Record<string, unknown>), media_removed: media.removed, ms: log.elapsed() })
+    return json({ ok: true, requestId: log.id, ...(result as Record<string, unknown>), media_removed: media.removed, ...(warning ? { warning } : {}) })
   } catch (e) {
     log.error('unhandled', { caller, message: String((e as Error)?.message ?? e), ms: log.elapsed() })
     return json(internalErrorBody(log.id), 500)

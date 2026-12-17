@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { directionsUrl, mapSearchUrl, osmEmbedUrl } from '../lib/maps'
+import { directionsUrl, mapSearchUrl, osmEmbedUrl, w3wUrl } from '../lib/maps'
 import WeatherStrip from './WeatherStrip'
 import '../styles/training-venue.css'
 
@@ -25,7 +25,7 @@ export function TrainingSessionCard({ session, audience, status, onOpen }) {
         {session.postcode && <span className="mono">{session.postcode}</span>}<span>{status}</span></span>
     </button>
     <div className="training-session-tools">
-      {route && <a className="training-direction" href={route} target="_blank" rel="noreferrer">Get directions</a>}
+      {route && <a className="training-direction" href={route} target="_blank" rel="noopener noreferrer">Get directions</a>}
       <Forecast session={session} />
     </div>
   </article>
@@ -42,9 +42,9 @@ export function TrainingVenueDetails({ session }) {
     <p>{session.venue}, {session.town}</p>
     {(session.address || session.postcode) && <p>{session.address}{session.address && session.postcode && ', '}<span className="mono">{session.postcode}</span></p>}
     <div className="training-venue-links">
-      {directions && <a className="training-direction" href={directions} target="_blank" rel="noreferrer">Get directions</a>}
-      {maps && <a className="training-direction" href={maps} target="_blank" rel="noreferrer">Open in Maps</a>}
-      {words && <a className="training-direction mono" href={`https://what3words.com/${encodeURIComponent(words)}`} target="_blank" rel="noreferrer">{`///${words}`}</a>}
+      {directions && <a className="training-direction" href={directions} target="_blank" rel="noopener noreferrer">Get directions</a>}
+      {maps && <a className="training-direction" href={maps} target="_blank" rel="noopener noreferrer">Open in Maps</a>}
+      {words && <a className="training-direction mono" href={w3wUrl(words)} target="_blank" rel="noopener noreferrer">{`///${words}`}</a>}
     </div>
     {embed && <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>Venue map</summary>

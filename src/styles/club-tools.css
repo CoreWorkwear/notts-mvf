@@ -38,6 +38,14 @@
 .optional-positions summary { cursor: pointer; padding-block: var(--space-3); min-block-size: var(--target); }
 .optional-positions[open] .field { margin-block: var(--space-3); }
 
+.privacy-notice { font-size: var(--type-sm); color: var(--text-muted); }
+.privacy-lead { margin: 0; line-height: 1.45; }
+.privacy-notice summary { cursor: pointer; padding-block: var(--space-3); min-block-size: var(--target); align-content: center; }
+.privacy-notice dl { margin: 0; }
+.privacy-notice dt { font-weight: 600; margin-block-start: var(--space-3); }
+.privacy-notice dt:first-child { margin-block-start: 0; }
+.privacy-notice dd { margin: var(--space-1) 0 0; line-height: 1.45; overflow-wrap: anywhere; }
+
 .save-progress {
   margin-block: var(--space-3);
   color: var(--text-muted);

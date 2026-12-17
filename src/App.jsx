@@ -64,7 +64,14 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <BrowserRouter>
+      {/* useTransitions={false}: React Router 7 wraps every navigation in
+          React.startTransition unless told not to. For this app that means a
+          tap on a lazy route (Results, Club…) keeps the OLD page on screen
+          until the new chunk and its data arrive, instead of painting the
+          route's skeleton on the first frame, which reads as the tap not
+          registering. v6 never did it; this keeps v6's behaviour.
+          e2e/route-containment.spec.js fails without it. */}
+      <BrowserRouter useTransitions={false}>
         <RouteBreadcrumbs />
         <RouteScroll />
         <PushNavigate />

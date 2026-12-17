@@ -42,6 +42,13 @@
 --   • all five remaining image URL columns are pinned to the media bucket      [T29]
 --   • profiles_update is club-scoped; nobody moves their own account clubs     [T30]
 --   • availability_delete cannot cross a club boundary                         [T31]
+-- 0059 (December 2026 review):
+--   • phone / date of birth are not left in the login metadata (the token)     [T47]
+--   • payments: own rows for a member, the club's for a manager                [T48]
+--   • a member can remove files from their own photo folder, and only those   [T49]
+-- 0060 (December 2026 review, low-priority database items):
+--   • every definer function searches pg_temp last                             [T50]
+--   • fixtures.w3w has a length ceiling                                        [T51]
 --
 -- Impersonates each user by setting the JWT claim + `authenticated` role, exactly
 -- as PostgREST does. Runs in a transaction that ROLLS BACK — repeatable, leaves
@@ -1251,6 +1258,193 @@ begin
   if not blocked then raise exception 'T46 FAIL: half a half-time score (one side NULL) was accepted'; end if;
   raise notice 'T46 PASS: half time may be left unrecorded, both sides or neither';
 end $$;
+
+
+-- 0059 (December 2026 review) — T47…T49
+-- ============================================================================
+-- T47 — phone and date of birth are copied to profile_private and then taken
+-- OUT of the login metadata, which Auth copies into every access token. Fails
+-- by name while 0059 has not been run.
+reset role;
+insert into auth.users
+  (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+values
+  ('00000000-0000-0000-0000-000000000000','a0000047-0000-0000-0000-000000000047','authenticated','authenticated',
+   'metadata@test.notts', crypt('p47', gen_salt('bf')), now(), now(), now(),
+   '{"provider":"email","providers":["email"]}',
+   '{"first_name":"Meta","last_name":"Data","phone":"07700900047","dob":"1990-01-02","teams":["community"]}');
+do $$
+declare m jsonb; n int;
+begin
+  select raw_user_meta_data into m from auth.users where id = 'a0000047-0000-0000-0000-000000000047';
+  if m ? 'phone' or m ? 'dob' then
+    raise exception 'T47 FAIL: a new account still carries phone/dob in its login metadata (so in every token). Run migration 0059'; end if;
+  if (select phone from profile_private where profile_id = 'a0000047-0000-0000-0000-000000000047') is distinct from '07700900047'
+     or (select dob from profile_private where profile_id = 'a0000047-0000-0000-0000-000000000047') is distinct from date '1990-01-02' then
+    raise exception 'T47 FAIL: the phone/dob were stripped before they reached profile_private'; end if;
+  if m->>'first_name' is distinct from 'Meta' or not (m ? 'teams') then
+    raise exception 'T47 FAIL: the strip took more than phone and dob out of the metadata'; end if;
+
+  -- anything that writes the metadata again (a repeat sign-up, auth.updateUser)
+  update auth.users
+     set raw_user_meta_data = raw_user_meta_data || '{"phone":"07700900999","dob":"2000-01-01","nickname":"Metty"}'
+   where id = 'a0000047-0000-0000-0000-000000000047';
+  select raw_user_meta_data into m from auth.users where id = 'a0000047-0000-0000-0000-000000000047';
+  if m ? 'phone' or m ? 'dob' then
+    raise exception 'T47 FAIL: a later metadata write put phone/dob back into the token'; end if;
+  if m->>'nickname' is distinct from 'Metty' then
+    raise exception 'T47 FAIL: the update guard dropped an unrelated metadata field'; end if;
+
+  -- an update that does not touch the metadata is left entirely alone
+  update auth.users set updated_at = now() where id = 'a0000047-0000-0000-0000-000000000047';
+
+  select count(*) into n from auth.users where raw_user_meta_data ?| array['phone', 'dob'];
+  if n > 0 then
+    raise exception 'T47 FAIL: % account(s) still carry phone/dob in their login metadata', n; end if;
+  raise notice 'T47 PASS: phone and date of birth live in profile_private, not in the login token';
+end $$;
+
+-- T48 — the old subs tick-list: a member reads their own rows, a manager the
+-- club's. It was every signed-off member reading everyone's.
+insert into payments (fixture_id, profile_id, paid)
+values ('d0000002-0000-0000-0000-000000000002','a0000001-0000-0000-0000-000000000001', false)
+on conflict (fixture_id, profile_id) do nothing;
+insert into payments (fixture_id, profile_id, paid)
+values ('d0000002-0000-0000-0000-000000000002','a0000002-0000-0000-0000-000000000002', true)
+on conflict (fixture_id, profile_id) do nothing;
+select pg_temp.act_as('a0000002-0000-0000-0000-000000000002'); set local role authenticated;
+do $$ begin
+  if exists (select 1 from payments where profile_id <> auth.uid()) then
+    raise exception 'T48 FAIL: a player can read whether somebody else has paid. Run migration 0059'; end if;
+  if not exists (select 1 from payments where profile_id = auth.uid()) then
+    raise exception 'T48 FAIL: a player can no longer read their OWN payment rows'; end if;
+end $$;
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ begin
+  if (select count(distinct profile_id) from payments
+       where fixture_id = 'd0000002-0000-0000-0000-000000000002') < 2 then
+    raise exception 'T48 FAIL: a manager cannot read the club''s payment rows (Who''s In needs them)'; end if;
+end $$;
+reset role; select pg_temp.act_as('a0000008-0000-0000-0000-000000000008'); set local role authenticated;
+do $$ begin
+  if exists (select 1 from payments) then
+    raise exception 'T48 FAIL: a signed-off supporter can read who has paid'; end if;
+end $$;
+reset role; select pg_temp.act_as('a0000005-0000-0000-0000-000000000005'); set local role authenticated;
+do $$ begin
+  if exists (select 1 from payments) then
+    raise exception 'T48 FAIL: another club''s user can read our payment rows'; end if;
+  raise notice 'T48 PASS: payments are own-row for a member, club-wide for its manager, closed to anyone else';
+end $$;
+
+-- T49 — a member can remove files from their OWN players/<uid>/ folder (so a
+-- replaced headshot does not stay in the public bucket) and nothing else.
+--
+-- Hosted Supabase refuses any DELETE on storage.objects that does not come
+-- through the Storage API (a statement-level trigger, storage.protect_delete,
+-- there since March 2026 so a SQL delete cannot orphan a file). So this cannot
+-- simply delete as the member and count what is left: on a real project that
+-- is refused before RLS is even consulted, which is how this test first read
+-- when it met staging. It checks the policy the way that works everywhere:
+-- the policy exists for DELETE and for signed-in callers only, and its own
+-- USING expression, evaluated AS the member against real rows, picks out
+-- exactly that member's files. Where the guard is absent (a plain local
+-- Postgres) it runs the real DELETE as well.
+reset role;
+insert into storage.objects (bucket_id, name) values
+  ('media', 'players/a0000002-0000-0000-0000-000000000002/replaced.webp'),
+  ('media', 'players/a0000002-0000-0000-0000-000000000002/replaced-thumb.webp'),
+  ('media', 'players/a0000001-0000-0000-0000-000000000001/not-mine.webp'),
+  ('media', 'players/flat-legacy.jpg'),
+  ('media', 'crest/t49.png');
+do $$
+declare pol record;
+begin
+  select cmd, roles::text[] as roles, qual into pol from pg_policies
+   where schemaname = 'storage' and tablename = 'objects' and policyname = 'media_players_folder_delete';
+  if not found then
+    raise exception 'T49 FAIL: a member has no way to remove their own replaced photo. Run migration 0059'; end if;
+  if pol.cmd <> 'DELETE' or pol.roles <> array['authenticated'] then
+    raise exception 'T49 FAIL: media_players_folder_delete is for % to % (expected DELETE to authenticated)', pol.cmd, pol.roles; end if;
+  -- handed to the member's session below; the policy text is not a secret
+  perform set_config('mvf.t49_using', pol.qual, true);
+  perform set_config('mvf.t49_real_delete', (to_regprocedure('storage.protect_delete()') is null)::text, true);
+end $$;
+select pg_temp.act_as('a0000002-0000-0000-0000-000000000002'); set local role authenticated;
+do $$
+declare own_matched int; other_matched int;
+  t49 text[] := array[
+    'players/a0000002-0000-0000-0000-000000000002/replaced.webp',
+    'players/a0000002-0000-0000-0000-000000000002/replaced-thumb.webp',
+    'players/a0000001-0000-0000-0000-000000000001/not-mine.webp',
+    'players/flat-legacy.jpg',
+    'crest/t49.png'];
+begin
+  execute format(
+    'select count(*) filter (where name like ''players/a0000002-0000-0000-0000-000000000002/%%''),
+            count(*) filter (where name not like ''players/a0000002-0000-0000-0000-000000000002/%%'')
+       from storage.objects where name = any($1) and (%s)', current_setting('mvf.t49_using'))
+    into own_matched, other_matched using t49;
+  if own_matched <> 2 then
+    raise exception 'T49 FAIL: the delete policy lets a member remove % of their own 2 replaced files', own_matched; end if;
+  if other_matched <> 0 then
+    raise exception 'T49 FAIL: the delete policy lets a member remove % file(s) outside their own folder', other_matched; end if;
+  if current_setting('mvf.t49_real_delete')::boolean then
+    delete from storage.objects where bucket_id = 'media' and name = any(t49);
+  end if;
+end $$;
+reset role;
+do $$ begin
+  if current_setting('mvf.t49_real_delete')::boolean then
+    if exists (select 1 from storage.objects
+                where bucket_id = 'media' and name like 'players/a0000002-0000-0000-0000-000000000002/replaced%') then
+      raise exception 'T49 FAIL: a member''s DELETE left their own replaced photo in place'; end if;
+    if (select count(*) from storage.objects
+         where bucket_id = 'media'
+           and name in ('players/a0000001-0000-0000-0000-000000000001/not-mine.webp', 'players/flat-legacy.jpg', 'crest/t49.png')) <> 3 then
+      raise exception 'T49 FAIL: a member''s DELETE removed a file outside their own folder'; end if;
+  end if;
+  raise notice 'T49 PASS: a member can clear their own photo files, and only those';
+end $$;
+
+
+-- 0060 (December 2026 review, low-priority database items) — T50, T51
+-- ============================================================================
+-- T50 — every SECURITY DEFINER function in public pins a search_path that
+-- names pg_temp, so a temporary table can never stand in for a real one.
+-- Fails by name while 0060 has not been run, and for any definer function
+-- added later without it.
+reset role;
+do $$
+declare missing text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.proname) into missing
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public' and p.prokind = 'f' and p.prosecdef
+     and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c
+                      where c like 'search_path=%' and c ~ '(=|,)\s*"?pg_temp"?\s*(,|$)');
+  if missing is not null then
+    raise exception 'T50 FAIL: definer function(s) whose search_path does not name pg_temp. Run migration 0060 (or add pg_temp to a new one): %', missing; end if;
+
+  -- and the proof it matters: a temp table named like a real one changes nothing
+  create temp table profiles (id uuid, club_id uuid, role text, active boolean, approved boolean) on commit drop;
+  insert into pg_temp.profiles values ('a0000002-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 'admin', true, true);
+  if public.is_admin('a0000002-0000-0000-0000-000000000002') then
+    raise exception 'T50 FAIL: is_admin() read a temporary table called profiles and made a player a manager'; end if;
+  drop table pg_temp.profiles;
+  raise notice 'T50 PASS: definer functions search pg_temp last; a temp table cannot impersonate a real one';
+end $$;
+
+-- T51 — fixtures.w3w has a ceiling (training_sessions.w3w always did).
+select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare blocked boolean := false; begin
+  update fixtures set w3w = '///filled.count.soap' where id = 'd0000002-0000-0000-0000-000000000002';
+  begin update fixtures set w3w = repeat('x', 121) where id = 'd0000002-0000-0000-0000-000000000002';
+  exception when check_violation then blocked := true; end;
+  if not blocked then raise exception 'T51 FAIL: a 121-character what3words value was accepted. Run migration 0060'; end if;
+  raise notice 'T51 PASS: fixtures.w3w takes a real address and refuses an oversized one';
+end $$;
+reset role;
 
 
 -- ============================================================================

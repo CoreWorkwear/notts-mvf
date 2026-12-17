@@ -3,8 +3,13 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import PlayerForm from './PlayerForm'
 import { MIN_PASSWORD } from '../lib/constants'
+import { uploadMedia, saveProfilePhoto } from '../lib/storage'
 
-const h = vi.hoisted(() => ({ calls: [] }))
+const h = vi.hoisted(() => ({ calls: [], invokeResult: null }))
+vi.mock('../lib/storage', () => ({
+  uploadMedia: vi.fn(async (_file, folder) => 'https://x.supabase.co/storage/v1/object/public/media/' + folder + '/new.webp'),
+  saveProfilePhoto: vi.fn(async () => ({ error: null })),
+}))
 vi.mock('../lib/supabase', () => {
   const qb = (table) => {
     const b = { then: (r) => Promise.resolve({ data: [], error: null }).then(r) }
@@ -18,7 +23,7 @@ vi.mock('../lib/supabase', () => {
     supabase: {
       from: (t) => qb(t),
       auth: { resetPasswordForEmail: () => Promise.resolve({ error: null }) },
-      functions: { invoke: (name, opts) => { h.calls.push(['invoke', name, opts]); return Promise.resolve({ data: { ok: true }, error: null }) } },
+      functions: { invoke: (name, opts) => { h.calls.push(['invoke', name, opts]); return Promise.resolve(h.invokeResult ?? { data: { ok: true }, error: null }) } },
     },
   }
 })
@@ -30,7 +35,7 @@ const PLAYER = {
   role: 'player', active: true, teamKeys: ['xl'], teamIds: ['t-xl'],
 }
 
-beforeEach(() => { h.calls.length = 0 })
+beforeEach(() => { h.calls.length = 0; h.invokeResult = null })
 
 describe('PlayerForm', () => {
   test('the membership chip and signup request use the official squad name', async () => {
@@ -80,6 +85,31 @@ describe('PlayerForm', () => {
     expect(inv).toBeTruthy()
     expect(inv[2]).toMatchObject({ body: { id: 'p1' } })
     confirmSpy.mockRestore()
+  })
+
+  // The account is gone but its photo files are not: that must not read as a
+  // clean success, or nobody ever clears them out of the public bucket.
+  test('a delete that left photo files behind says so instead of closing quietly', async () => {
+    h.invokeResult = { data: { ok: true, warning: 'Player deleted, but their photo files could not all be removed.' }, error: null }
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onSaved = vi.fn(); const onClose = vi.fn()
+    render(<PlayerForm open onClose={onClose} onSaved={onSaved} player={PLAYER} teams={TEAMS} currentUserId="admin" />)
+    await userEvent.click(screen.getByRole('button', { name: /delete permanently/i }))
+    expect(await screen.findByText(/photo files could not all be removed/i)).toBeInTheDocument()
+    expect(onSaved).toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  // A flat players/<file> has no owner in its name, so it could never be found
+  // again to remove. The manager's upload goes where the player's own would.
+  test("a manager's headshot upload lands in the player's own folder and clears the one it replaces", async () => {
+    const player = { ...PLAYER, photo_url: 'https://x.supabase.co/storage/v1/object/public/media/players/p1/old.webp' }
+    const { container } = render(<PlayerForm open onClose={() => {}} onSaved={() => {}} player={player} teams={TEAMS} currentUserId="admin" />)
+    const file = new File(['x'], 'head.jpg', { type: 'image/jpeg' })
+    await userEvent.upload(container.querySelector('input[type=file]'), file)
+    await waitFor(() => expect(saveProfilePhoto).toHaveBeenCalled())
+    expect(uploadMedia).toHaveBeenCalledWith(file, 'players/p1', { maxDim: 512 })
+    expect(saveProfilePhoto).toHaveBeenCalledWith('p1', 'https://x.supabase.co/storage/v1/object/public/media/players/p1/new.webp', player.photo_url)
   })
 
   test('the permanent-delete button is hidden on your own row', () => {

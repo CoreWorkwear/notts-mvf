@@ -20,6 +20,7 @@ vi.mock('./supabase', () => ({
 import {
   buildErrorRow, isActionableWindowError, isNoiseError, scrub, enrichContext, shouldSend, logError,
   flushQueue, resetLogState, _resetLogBudget, _queuedRows, MAX_PER_SESSION, DEDUPE_WINDOW_MS, BUILD, BUDGET_WINDOW_MS,
+  cspViolationReport,
 } from './logger'
 import { breadcrumb, clearBreadcrumbs, getBreadcrumbs } from './breadcrumbs'
 
@@ -320,3 +321,35 @@ describe('buildErrorRow — the url is scrubbed too', () => {
       .toBe('/fixtures?mvf_fixture=abc')
   })
 })
+
+describe('cspViolationReport — a blocked load becomes a readable row', () => {
+  test('names the directive and the blocked ORIGIN, never the full URL', () => {
+    const report = cspViolationReport({
+      effectiveDirective: 'img-src', blockedURI: 'https://tracker.example/pixel.gif?email=joe@example.com&id=7',
+      sourceFile: window.location.origin + '/assets/index-abc12345.js', lineNumber: 12, disposition: 'enforce',
+    })
+    expect(report.message).toBe('CSP blocked img-src: https://tracker.example')
+    expect(report.context).toEqual({ directive: 'img-src', blocked: 'https://tracker.example', source: '/assets/index-abc12345.js', line: 12, enforced: true })
+    expect(JSON.stringify(report)).not.toMatch(/joe@example|pixel\.gif|id=7/)
+  })
+
+  test('inline, eval and data: blocks keep their keyword, not their contents', () => {
+    expect(cspViolationReport({ effectiveDirective: 'script-src-elem', blockedURI: 'inline' }).message).toBe('CSP blocked script-src-elem: inline')
+    expect(cspViolationReport({ violatedDirective: 'script-src', blockedURI: 'eval' }).context.blocked).toBe('eval')
+    expect(cspViolationReport({ effectiveDirective: 'img-src', blockedURI: 'data:image/png;base64,AAAA' }).context.blocked).toBe('data:')
+  })
+
+  test("a browser extension tripping the policy is not ours to log", () => {
+    expect(cspViolationReport({ effectiveDirective: 'script-src', blockedURI: 'chrome-extension://abcdef/inject.js' })).toBeNull()
+    expect(cspViolationReport({ effectiveDirective: 'style-src', blockedURI: 'inline', sourceFile: 'moz-extension://abcdef/content.js' })).toBeNull()
+    expect(cspViolationReport({ effectiveDirective: 'script-src', blockedURI: 'safari-web-extension://abcdef/x.js' })).toBeNull()
+  })
+
+  test('an event with no directive is ignored, and a report-only block is marked as such', () => {
+    expect(cspViolationReport({})).toBeNull()
+    expect(cspViolationReport(null)).toBeNull()
+    expect(cspViolationReport({ effectiveDirective: 'connect-src', blockedURI: 'wss://other.supabase.co/realtime', disposition: 'report' }).context)
+      .toMatchObject({ blocked: 'wss://other.supabase.co', enforced: false })
+  })
+})
+

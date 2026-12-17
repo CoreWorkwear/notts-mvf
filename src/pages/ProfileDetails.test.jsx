@@ -42,3 +42,11 @@ test('Back discards edits without writing', async () => {
   await waitFor(() => expect(screen.getByRole('heading', { name: 'You overview' })).toBeInTheDocument())
   expect(state.updates).toEqual([])
 })
+
+test('an existing member can read how their details are used where they edit them', async () => {
+  view()
+  await screen.findByLabelText('Phone')
+  expect(screen.getByText('How your details are used')).toBeInTheDocument()
+  expect(screen.getByText(/only ever shown to you and the club's managers/i)).toBeInTheDocument()
+})
+
