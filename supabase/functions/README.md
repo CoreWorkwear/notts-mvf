@@ -102,13 +102,13 @@ Set `APP_BASE_URL` to the approved HTTPS app origin for live Stripe redirects.
 
 ### Which sites may call the functions (CORS)
 The browser-facing functions answer `Access-Control-Allow-Origin` with the
-caller's origin only when it is one of the app's (`_shared/cors.js`): the
-production Pages URL, this project's preview deployments
-(`<name>.notts-mvf.pages.dev`), `localhost`, the origin of `APP_BASE_URL`, and
-anything in the optional `CORS_ALLOWED_ORIGINS` secret (comma-separated
-origins). **If the app is ever served from a custom domain, add it there (or
-make it `APP_BASE_URL`) BEFORE pointing users at it**, or every function call
-from that domain is refused by the browser:
+caller's origin only when it is one of the app's (`_shared/cors.js`):
+`https://app.nottsmvf.co.uk`, the Pages URL behind it, this project's preview
+deployments (`<name>.notts-mvf.pages.dev`), `localhost`, the origin of
+`APP_BASE_URL`, and anything in the optional `CORS_ALLOWED_ORIGINS` secret
+(comma-separated origins). **If the app is ever served from a further domain,
+add it there (or make it `APP_BASE_URL`) BEFORE pointing users at it**, or every
+function call from that domain is refused by the browser:
 ```bash
 supabase secrets set CORS_ALLOWED_ORIGINS="https://app.example.org"
 ```

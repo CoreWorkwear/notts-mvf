@@ -1,12 +1,30 @@
 import { describe, test, expect } from 'vitest'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
-import { allowedOrigin, corsHeaders, PRODUCTION_ORIGIN } from './cors.js'
+import { allowedOrigin, corsHeaders, APP_ORIGIN, PAGES_ORIGIN, PRODUCTION_ORIGINS } from './cors.js'
 
 const req = (origin) => new Request('https://x.supabase.co/functions/v1/send-push', { method: 'POST', headers: origin ? { Origin: origin } : {} })
 
 describe('allowedOrigin', () => {
+  // The club's real address. It was not in the repo anywhere, so the first cut
+  // of this allowlist knew only the Pages URL and would have refused every
+  // function call made from the domain members actually use.
+  test('the app at app.nottsmvf.co.uk is allowed with no secret set', () => {
+    expect(APP_ORIGIN).toBe('https://app.nottsmvf.co.uk')
+    expect(allowedOrigin('https://app.nottsmvf.co.uk')).toBe('https://app.nottsmvf.co.uk')
+    expect(allowedOrigin('https://app.nottsmvf.co.uk', {})).toBe('https://app.nottsmvf.co.uk')
+    expect(corsHeaders(req('https://app.nottsmvf.co.uk'), {})['Access-Control-Allow-Origin']).toBe('https://app.nottsmvf.co.uk')
+    expect(PRODUCTION_ORIGINS).toEqual([APP_ORIGIN, PAGES_ORIGIN])
+  })
+
+  test('only that exact host on the club domain, not its neighbours', () => {
+    for (const origin of ['https://nottsmvf.co.uk', 'https://www.nottsmvf.co.uk', 'http://app.nottsmvf.co.uk', 'https://app.nottsmvf.co.uk.evil.example',
+      'https://evil-app.nottsmvf.co.uk', 'https://app.nottsmvf.co.uk:8443', 'https://x.app.nottsmvf.co.uk']) {
+      expect(allowedOrigin(origin), origin).toBeNull()
+    }
+  })
+
   test('the production site, this project\'s Pages previews and localhost are allowed', () => {
-    for (const origin of [PRODUCTION_ORIGIN, 'https://efee4dad.notts-mvf.pages.dev', 'https://claude-trusting-dirac-x7uwxn.notts-mvf.pages.dev',
+    for (const origin of [PAGES_ORIGIN, 'https://efee4dad.notts-mvf.pages.dev', 'https://claude-trusting-dirac-x7uwxn.notts-mvf.pages.dev',
       'http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173', 'http://localhost']) {
       expect(allowedOrigin(origin), origin).toBe(origin)
     }
@@ -33,8 +51,8 @@ describe('allowedOrigin', () => {
 
 describe('corsHeaders', () => {
   test('echoes an allowed origin, never a wildcard, and always varies on Origin', () => {
-    const headers = corsHeaders(req(PRODUCTION_ORIGIN), {})
-    expect(headers['Access-Control-Allow-Origin']).toBe(PRODUCTION_ORIGIN)
+    const headers = corsHeaders(req(PAGES_ORIGIN), {})
+    expect(headers['Access-Control-Allow-Origin']).toBe(PAGES_ORIGIN)
     expect(headers.Vary).toBe('Origin')
     expect(headers['Access-Control-Allow-Headers']).toMatch(/authorization/)
     expect(headers['Access-Control-Expose-Headers']).toBe('x-request-id')
@@ -75,8 +93,10 @@ describe('every Edge Function', () => {
     }
   })
 
-  test('the production origin is the Pages URL the deploy notes and the live check use', () => {
-    expect(readFileSync(process.cwd() + '/scripts/check-live.mjs', 'utf8')).toContain(`'${PRODUCTION_ORIGIN}'`)
-    expect(readFileSync(process.cwd() + '/DEPLOY.md', 'utf8')).toContain(PRODUCTION_ORIGIN)
+  test('the Pages origin is the URL the live check uses, and the deploy notes name both addresses', () => {
+    expect(readFileSync(process.cwd() + '/scripts/check-live.mjs', 'utf8')).toContain(`'${PAGES_ORIGIN}'`)
+    const deploy = readFileSync(process.cwd() + '/DEPLOY.md', 'utf8')
+    expect(deploy).toContain(PAGES_ORIGIN)
+    expect(deploy).toContain(APP_ORIGIN)
   })
 })

@@ -35,10 +35,25 @@ The not-found page for missing hashed assets lives at `public/assets/404.html`.
 `src/hosting.test.js` guards all of this, and `scripts/check-live.mjs` checks
 the deployed site after every push to `master`.
 
-## 3. Supabase Auth URLs
-Dashboard → Authentication → URL Configuration:
-- **Site URL:** your Pages URL (e.g. https://notts-mvf.pages.dev)
-- **Redirect URLs:** add the Pages URL (so login + password-reset links land on prod).
+## 3. The two addresses, and what has to know about them
+Members use the app at **https://app.nottsmvf.co.uk** (a custom domain on the
+Pages project). **https://notts-mvf.pages.dev** is the same deployment's own
+address: CI's live check runs against it, and the auth emails load the crest
+from it. Anything that names "where the app lives" has to know both:
+
+- **Supabase Auth** (Dashboard → Authentication → URL Configuration): **Site
+  URL** is the address members use; **Redirect URLs** lists both, exactly (no
+  wildcards). Password-reset and confirm links return to
+  `window.location.origin`, so an address missing here breaks them for anyone
+  who started on it.
+- **Edge Functions** answer browser calls only from origins named in
+  `supabase/functions/_shared/cors.js`. Both addresses are in that file. A
+  further domain goes in the `CORS_ALLOWED_ORIGINS` function secret (see
+  `supabase/functions/README.md`) before anyone is pointed at it.
+- **Stripe returns** use the `APP_BASE_URL` function secret: set it to the
+  address members use.
+- The content security policy (`public/_headers`) needs nothing: it is written
+  in terms of `'self'`, so it holds on whichever address serves the page.
 
 ## 4. Smoke test on the deployed URL
 - Sign in; land on Fixtures.
