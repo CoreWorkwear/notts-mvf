@@ -5,7 +5,7 @@ function Logo({ s, size }) {
   const img = <ClubImage src={s.logo_url} alt={s.name} width={size * 3} height={size} style={{ width: size * 3 }} />
   const href = sponsorWebsite(s.website)
   return href
-    ? <a className="sp-logo" href={href} target="_blank" rel="noreferrer">{img}</a>
+    ? <a className="sp-logo" href={href} target="_blank" rel="noopener noreferrer">{img}</a>
     : <span className="sp-logo">{img}</span>
 }
 

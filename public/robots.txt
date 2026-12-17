@@ -1,0 +1,6 @@
+# Nottinghamshire MvF is a members' app: there is nothing here for search.
+# Pages are kept out of results by the "X-Robots-Tag: noindex" header that
+# public/_headers puts on every response. Crawling is left open on purpose:
+# a crawler has to be able to fetch a page to see that header.
+User-agent: *
+Disallow:

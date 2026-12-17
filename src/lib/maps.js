@@ -31,3 +31,13 @@ export function mapSearchUrl({ lat, lng, address, venue } = {}) {
   const q = (address || venue || '').trim()
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null
 }
+
+// what3words link for a typed "///filled.count.soap" (the slashes are how the
+// address is written, not part of it). The value is whatever a manager typed,
+// so it goes in as ONE encoded path segment: a stray "?", "#" or "/" cannot
+// turn it into a different page on that site. Null when there is nothing left.
+export function w3wUrl(words) {
+  const clean = typeof words === 'string' ? words.trim().replace(/^\/+/, '').trim() : ''
+  return clean ? `https://what3words.com/${encodeURIComponent(clean)}` : null
+}
+

@@ -15,6 +15,15 @@
   # change of host and are asserted by src/security.test.js rather than assumed.
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  # A window this app opens, or one that opens it, gets no handle on the other.
+  # Nothing here uses one: the WhatsApp share opens with noopener, and Stripe
+  # Checkout is a same-tab redirect, not a pop-up.
+  Cross-Origin-Opener-Policy: same-origin
+  # A members' app: the sign-in screen is all a search engine could ever see,
+  # and there is no reason for it, or a preview deployment, to be listed.
+  # public/robots.txt deliberately does NOT disallow crawling, because a
+  # crawler has to fetch a page to be told noindex.
+  X-Robots-Tag: noindex
   # Deny what the app does not use, rather than leave the decision to whatever
   # a future embedded page asks for. accelerometer and gyroscope are the two it
   # DOES use, for itself only: the poster hero's tilt (src/hooks/useDeviceTilt.js)

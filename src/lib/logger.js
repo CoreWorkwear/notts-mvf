@@ -233,6 +233,37 @@ export function isNoiseError(message) {
   return /Failed to update a ServiceWorker/i.test(String(message ?? ''))
 }
 
+// The browser refused something under the Content Security Policy
+// (public/_headers). That is either the policy being too tight for a change
+// that just shipped (a new image host, a new API) or something on the page
+// trying to load what it shouldn't; both are worth a row, and neither shows up
+// anywhere else, because a blocked request is not an error the app ever sees.
+// There is no report endpoint on purpose: this goes through the same
+// authenticated, scrubbed, rate-limited log as everything else.
+//
+// Only what identifies the rule and the offender is kept: the directive, the
+// blocked ORIGIN (never the full URL, whose path and query are somebody's
+// data) and which of our own files asked. Browser extensions inject into every
+// page and trip the policy constantly; those are theirs, not ours.
+const EXTENSION = /^(chrome|moz|safari|safari-web|ms-browser|webkit-masked)-extension:|^extension:|^about:|^resource:|^chrome:|^blob:null/i
+export function cspViolationReport(e) {
+  const directive = String(e?.effectiveDirective || e?.violatedDirective || '').split(' ')[0]
+  if (!directive) return null
+  const blockedRaw = String(e?.blockedURI ?? '')
+  const sourceRaw = String(e?.sourceFile ?? '')
+  if (EXTENSION.test(blockedRaw) || EXTENSION.test(sourceRaw)) return null
+  let blocked = blockedRaw || 'unknown'
+  try { if (/^[a-z][a-z0-9+.-]*:\/\//i.test(blockedRaw)) blocked = new URL(blockedRaw).origin } catch { blocked = 'unparseable' }
+  // "data:image/png;base64,…" and the like: the scheme says it all.
+  if (/^(data|blob|filesystem|mediastream):/i.test(blocked)) blocked = blocked.split(':')[0] + ':'
+  let source = null
+  try { if (sourceRaw) { const u = new URL(sourceRaw, window.location.origin); source = u.origin === window.location.origin ? u.pathname : u.origin } } catch { /* keep null */ }
+  return {
+    message: `CSP blocked ${directive}: ${blocked.slice(0, 200)}`,
+    context: { directive, blocked: blocked.slice(0, 200), source, line: e?.lineNumber || null, enforced: e?.disposition !== 'report' },
+  }
+}
+
 // Attach global handlers once (uncaught errors + unhandled promise rejections),
 // plus the connectivity/visibility breadcrumbs that give every row its context.
 export function installGlobalErrorLogging() {
@@ -249,6 +280,10 @@ export function installGlobalErrorLogging() {
     const msg = describeError(r).message
     if (isNoiseError(msg)) return
     logError('rejection', r ?? 'unhandledrejection')
+  })
+  document.addEventListener('securitypolicyviolation', (e) => {
+    const report = cspViolationReport(e)
+    if (report) logError('csp', report.message, report.context)
   })
   window.addEventListener('online', () => { breadcrumb('net', 'online'); flushQueue() })
   window.addEventListener('offline', () => breadcrumb('net', 'offline'))

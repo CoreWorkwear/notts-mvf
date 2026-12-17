@@ -109,7 +109,7 @@ for (const path of ['/', '/fixtures', '/results', '/you']) {
 }
 {
   const r = await get('/')
-  for (const h of ['content-security-policy', 'strict-transport-security', 'x-frame-options']) {
+  for (const h of ['content-security-policy', 'strict-transport-security', 'x-frame-options', 'cross-origin-opener-policy', 'x-robots-tag']) {
     if (r.headers.get(h)) pass(`header ${h}`)
     else fail(`header ${h} is missing on /`)
   }

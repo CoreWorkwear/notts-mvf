@@ -69,6 +69,16 @@ describe('shipped security headers', () => {
     expect(globalHeaders['Permissions-Policy']).toMatch(/geolocation=\(\)/)
   })
 
+  test('windows opened to or from the app are isolated, and the app is kept out of search', () => {
+    expect(globalHeaders['Cross-Origin-Opener-Policy']).toBe('same-origin')
+    expect(globalHeaders['X-Robots-Tag']).toBe('noindex')
+    // A Disallow would stop a crawler ever fetching a page, so it would never
+    // see the noindex header and could still list the bare URL.
+    const robots = readFileSync(root + 'public/robots.txt', 'utf8')
+      .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    expect(robots).toEqual(['User-agent: *', 'Disallow:'])
+  })
+
   test('a CSP is present and shuts the four directives that have no legitimate use here', () => {
     expect(globalHeaders['Content-Security-Policy']).toBeTruthy()
     expect(csp['default-src']).toEqual(["'self'"])
@@ -147,6 +157,44 @@ describe('shipped security headers', () => {
 
   test('the only framed origin is the OpenStreetMap venue embed', () => {
     expect(csp['frame-src']).toEqual(['https://www.openstreetmap.org'])
+  })
+})
+
+// A link that opens a new tab hands that tab a handle on this one
+// (window.opener) unless it says otherwise. Every current browser implies
+// noopener from noreferrer, but the rule is cheap to state and keep stated.
+describe('links that leave the app', () => {
+  const files = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(dir + entry.name + '/')
+      else if (/\.jsx?$/.test(entry.name) && !/\.test\./.test(entry.name)) files.push(dir + entry.name)
+    }
+  }
+  walk(root + 'src/')
+
+  test('every target="_blank" link carries rel="noopener noreferrer"', () => {
+    const offenders = []
+    let found = 0
+    for (const file of files) {
+      for (const tag of readFileSync(file, 'utf8').match(/<a\b[^>]*target="_blank"[^>]*>/g) ?? []) {
+        found++
+        const rel = tag.match(/rel="([^"]*)"/)?.[1].split(/\s+/) ?? []
+        if (!rel.includes('noopener') || !rel.includes('noreferrer')) offenders.push(file.replace(root, '') + ': ' + tag)
+      }
+    }
+    expect(found).toBeGreaterThan(0)
+    expect(offenders).toEqual([])
+  })
+
+  test('every window.open that leaves the app asks for noopener and noreferrer', () => {
+    const offenders = []
+    for (const file of files) {
+      for (const call of readFileSync(file, 'utf8').match(/window\.open\([^\n]*/g) ?? []) {
+        if (!/noopener/.test(call) || !/noreferrer/.test(call)) offenders.push(file.replace(root, '') + ': ' + call.trim())
+      }
+    }
+    expect(offenders).toEqual([])
   })
 })
 

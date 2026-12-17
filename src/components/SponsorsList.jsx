@@ -27,7 +27,7 @@ function Card({ s }) {
     </>
   )
   return href
-    ? <a className="card sl-row" href={href} target="_blank" rel="noreferrer">{inner}</a>
+    ? <a className="card sl-row" href={href} target="_blank" rel="noopener noreferrer">{inner}</a>
     : <div className="card sl-row">{inner}</div>
 }
 
