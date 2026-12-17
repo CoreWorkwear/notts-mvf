@@ -19,6 +19,7 @@ functions/
     roster.js       who counts as "the squad" (approved, active players)
     reminders.js    run-reminders' per-fixture flow (ledger-as-lock, read errors → skip)
     media.js        which Storage objects belong to a player (delete, photo swap, sweep)
+    cors.js         which browser origins may call the functions (no more `*`)
     trainingPush.js bounded training outbox delivery and abortable encrypted Web Push
   admin-create-player/index.ts
   admin-delete-player/index.ts
@@ -98,6 +99,20 @@ and verify the caller and club permissions before accessing payment data.
 Use the `verify_jwt` values in `supabase/config.toml` for the gateway.
 
 Set `APP_BASE_URL` to the approved HTTPS app origin for live Stripe redirects.
+
+### Which sites may call the functions (CORS)
+The browser-facing functions answer `Access-Control-Allow-Origin` with the
+caller's origin only when it is one of the app's (`_shared/cors.js`): the
+production Pages URL, this project's preview deployments
+(`<name>.notts-mvf.pages.dev`), `localhost`, the origin of `APP_BASE_URL`, and
+anything in the optional `CORS_ALLOWED_ORIGINS` secret (comma-separated
+origins). **If the app is ever served from a custom domain, add it there (or
+make it `APP_BASE_URL`) BEFORE pointing users at it**, or every function call
+from that domain is refused by the browser:
+```bash
+supabase secrets set CORS_ALLOWED_ORIGINS="https://app.example.org"
+```
+Cron calls and the Stripe webhook send no `Origin` and are unaffected.
 Approved active club managers can onboard through `stripe-connect-onboard`
 while player payments are off. Checkout, cards and payout reports remain
 controlled by the club’s payments switch. Store

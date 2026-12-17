@@ -2,11 +2,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2.119.2'
 import { mkLog, internalErrorBody } from '../_shared/log.js'
 import { ConnectError, createStripeClient, stripeMode } from '../_shared/stripeConnect.js'
 import { CheckoutError, createConnectedStripeClient, runCheckoutAction } from '../_shared/stripeCheckout.js'
+import { corsHeaders } from '../_shared/cors.js'
 
-const cors = { 'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Expose-Headers': 'x-request-id' }
 Deno.serve(async req => {
+  // Per request: only the app's own origins are named (see _shared/cors.js).
+  const cors = corsHeaders(req)
   const log = mkLog('stripe-checkout', req)
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'x-request-id': log.id },

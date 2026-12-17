@@ -25,15 +25,11 @@ import { requireActiveAdmin } from '../_shared/auth.js'
 import { validateProfileIds, validateUuid } from '../_shared/validate.js'
 import { adminPushPayload, pushToTokens } from '../_shared/push.js'
 import { activeRoster } from '../_shared/roster.js'
-
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Expose-Headers': 'x-request-id',
-}
+import { corsHeaders } from '../_shared/cors.js'
 
 Deno.serve(async (req) => {
+  // Per request: only the app's own origins are named (see _shared/cors.js).
+  const cors = corsHeaders(req)
   const log = mkLog('send-push', req)
   const json = (o: unknown, status = 200) =>
     new Response(JSON.stringify(o), { status, headers: { ...cors, 'content-type': 'application/json', 'x-request-id': log.id } })
