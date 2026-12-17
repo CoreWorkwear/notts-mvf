@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { friendlyError } from '../lib/errors'
+import { saveProfilePhoto } from '../lib/storage'
 import { TEAMS } from '../lib/constants'
 import ClubImage from './ClubImage'
 import ImageUpload from './ImageUpload'
@@ -42,7 +43,7 @@ export default function ProfileOverview() {
       <div className="grow"><h1 className="display">{name.first} {name.last}</h1><button type="button" className="btn btn-ghost mt-2" onClick={() => { setFirstName(name.first); setLastName(name.last); setEditing(true); setError('') }}>Edit name</button></div>
     </div>
     {(isRealAdmin || (profile.approved && profile.active)) ? <div className="mt-3"><ImageUpload compact folder={`players/${profile.id}`} shape="round" maxDim={512} current={photo} label={photo ? 'Change photo' : 'Add photo'} onUploaded={async url => {
-      const { error } = await supabase.from('profiles').update({ photo_url: url }).eq('id', profile.id)
+      const { error } = await saveProfilePhoto(profile.id, url, photo)
       if (error) throw error
       setPhoto(url); refreshProfile?.()
     }} /></div> : profile.active ? <p className="muted mt-3">Photo upload requires manager approval.</p> : null}

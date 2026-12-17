@@ -18,6 +18,7 @@ functions/
     push.js         Web Push bookkeeping: prune 404/410 + corrupt tokens (non-https / non-push-host endpoints, missing keys), count failures by class
     roster.js       who counts as "the squad" (approved, active players)
     reminders.js    run-reminders' per-fixture flow (ledger-as-lock, read errors → skip)
+    media.js        which Storage objects belong to a player (delete, photo swap, sweep)
     trainingPush.js bounded training outbox delivery and abortable encrypted Web Push
   admin-create-player/index.ts
   admin-delete-player/index.ts

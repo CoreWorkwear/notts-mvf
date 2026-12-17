@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { logError } from '../lib/logger'
 import { friendlyError } from '../lib/errors'
+import { saveProfilePhoto } from '../lib/storage'
 import { TEAMS } from '../lib/constants'
 import NotificationToggle from '../components/NotificationToggle'
 import FeelSettings from '../components/FeelSettings'
@@ -81,7 +82,7 @@ export default function Profile() {
             current={profile.photo_url}
             label={profile.photo_url ? 'Change your photo' : 'Add your photo'}
             onUploaded={async (url) => {
-              const { error } = await supabase.from('profiles').update({ photo_url: url }).eq('id', profile.id)
+              const { error } = await saveProfilePhoto(profile.id, url, profile.photo_url)
               if (error) { setError(friendlyError(error, "Couldn't save your photo. Try again.")); logError('write', error, { op: 'avatar' }) }
               else refreshProfile?.()
             }}
