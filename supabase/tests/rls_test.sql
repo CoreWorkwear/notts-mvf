@@ -1339,6 +1339,17 @@ end $$;
 
 -- T49 — a member can remove files from their OWN players/<uid>/ folder (so a
 -- replaced headshot does not stay in the public bucket) and nothing else.
+--
+-- Hosted Supabase refuses any DELETE on storage.objects that does not come
+-- through the Storage API (a statement-level trigger, storage.protect_delete,
+-- there since March 2026 so a SQL delete cannot orphan a file). So this cannot
+-- simply delete as the member and count what is left: on a real project that
+-- is refused before RLS is even consulted, which is how this test first read
+-- when it met staging. It checks the policy the way that works everywhere:
+-- the policy exists for DELETE and for signed-in callers only, and its own
+-- USING expression, evaluated AS the member against real rows, picks out
+-- exactly that member's files. Where the guard is absent (a plain local
+-- Postgres) it runs the real DELETE as well.
 reset role;
 insert into storage.objects (bucket_id, name) values
   ('media', 'players/a0000002-0000-0000-0000-000000000002/replaced.webp'),
@@ -1346,17 +1357,53 @@ insert into storage.objects (bucket_id, name) values
   ('media', 'players/a0000001-0000-0000-0000-000000000001/not-mine.webp'),
   ('media', 'players/flat-legacy.jpg'),
   ('media', 'crest/t49.png');
+do $$
+declare pol record;
+begin
+  select cmd, roles::text[] as roles, qual into pol from pg_policies
+   where schemaname = 'storage' and tablename = 'objects' and policyname = 'media_players_folder_delete';
+  if not found then
+    raise exception 'T49 FAIL: a member has no way to remove their own replaced photo. Run migration 0059'; end if;
+  if pol.cmd <> 'DELETE' or pol.roles <> array['authenticated'] then
+    raise exception 'T49 FAIL: media_players_folder_delete is for % to % (expected DELETE to authenticated)', pol.cmd, pol.roles; end if;
+  -- handed to the member's session below; the policy text is not a secret
+  perform set_config('mvf.t49_using', pol.qual, true);
+  perform set_config('mvf.t49_real_delete', (to_regprocedure('storage.protect_delete()') is null)::text, true);
+end $$;
 select pg_temp.act_as('a0000002-0000-0000-0000-000000000002'); set local role authenticated;
-delete from storage.objects where bucket_id = 'media';
+do $$
+declare own_matched int; other_matched int;
+  t49 text[] := array[
+    'players/a0000002-0000-0000-0000-000000000002/replaced.webp',
+    'players/a0000002-0000-0000-0000-000000000002/replaced-thumb.webp',
+    'players/a0000001-0000-0000-0000-000000000001/not-mine.webp',
+    'players/flat-legacy.jpg',
+    'crest/t49.png'];
+begin
+  execute format(
+    'select count(*) filter (where name like ''players/a0000002-0000-0000-0000-000000000002/%%''),
+            count(*) filter (where name not like ''players/a0000002-0000-0000-0000-000000000002/%%'')
+       from storage.objects where name = any($1) and (%s)', current_setting('mvf.t49_using'))
+    into own_matched, other_matched using t49;
+  if own_matched <> 2 then
+    raise exception 'T49 FAIL: the delete policy lets a member remove % of their own 2 replaced files', own_matched; end if;
+  if other_matched <> 0 then
+    raise exception 'T49 FAIL: the delete policy lets a member remove % file(s) outside their own folder', other_matched; end if;
+  if current_setting('mvf.t49_real_delete')::boolean then
+    delete from storage.objects where bucket_id = 'media' and name = any(t49);
+  end if;
+end $$;
 reset role;
 do $$ begin
-  if exists (select 1 from storage.objects
-              where bucket_id = 'media' and name like 'players/a0000002-0000-0000-0000-000000000002/%') then
-    raise exception 'T49 FAIL: a member cannot remove their own replaced photo. Run migration 0059'; end if;
-  if (select count(*) from storage.objects
-       where bucket_id = 'media'
-         and name in ('players/a0000001-0000-0000-0000-000000000001/not-mine.webp', 'players/flat-legacy.jpg', 'crest/t49.png')) <> 3 then
-    raise exception 'T49 FAIL: a member removed a file outside their own folder'; end if;
+  if current_setting('mvf.t49_real_delete')::boolean then
+    if exists (select 1 from storage.objects
+                where bucket_id = 'media' and name like 'players/a0000002-0000-0000-0000-000000000002/replaced%') then
+      raise exception 'T49 FAIL: a member''s DELETE left their own replaced photo in place'; end if;
+    if (select count(*) from storage.objects
+         where bucket_id = 'media'
+           and name in ('players/a0000001-0000-0000-0000-000000000001/not-mine.webp', 'players/flat-legacy.jpg', 'crest/t49.png')) <> 3 then
+      raise exception 'T49 FAIL: a member''s DELETE removed a file outside their own folder'; end if;
+  end if;
   raise notice 'T49 PASS: a member can clear their own photo files, and only those';
 end $$;
 
