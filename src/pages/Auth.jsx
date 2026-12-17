@@ -6,6 +6,17 @@ import Crest from '../components/Crest'
 import Toast from '../components/Toast'
 import Segmented from '../components/Segmented'
 import PrivacyNotice from '../components/PrivacyNotice'
+import { friendlyError } from '../lib/errors'
+
+// What a failed sign-up may say. "That email already has an account" is the
+// one answer that must not be given to whoever typed the address, so it gets
+// the same line as any other refusal, with the two ways forward for someone
+// who really does have an account.
+const SIGN_UP_REFUSED = "Couldn't sign you up with those details. If you already have an account, sign in or reset your password."
+export function signUpError(error) {
+  const line = friendlyError(error, SIGN_UP_REFUSED)
+  return /already an account|already exists/i.test(line) ? SIGN_UP_REFUSED : line
+}
 
 // Login + Register. Register captures everything the trigger needs; the server
 // forces player / not-eligible regardless of what we send (HANDOVER §3).
@@ -42,7 +53,10 @@ export default function Auth() {
     setError(null); setBusy(true)
     const { error } = await signIn(email.trim(), password)
     setBusy(false)
-    if (error) setError(error.message)
+    // Never the raw Auth message: it varies with what went wrong, and a sign-in
+    // screen that says more than "that didn't match" tells a stranger which
+    // emails have accounts.
+    if (error) setError(friendlyError(error, "Couldn't sign you in. Check your details and try again."))
   }
 
   async function onReset(e) {
@@ -52,7 +66,7 @@ export default function Auth() {
     setBusy(true)
     const { error } = await sendPasswordReset(email)
     setBusy(false)
-    if (error) { setError(error.message); return }
+    if (error) { setError(friendlyError(error, "Couldn't send a reset link just now. Try again shortly.")); return }
     setNotice('If that email’s registered, check your inbox for a reset link.')
     setTab('login')
   }
@@ -76,7 +90,7 @@ export default function Auth() {
       teams: isPlayer ? teams : [], is_player: isPlayer,
     })
     setBusy(false)
-    if (error) { setError(error.message); return }
+    if (error) { setError(signUpError(error)); return }
     if (!data.session) {
       // Email confirmation is on for this project — tell them, in club voice.
       setNotice('Confirm your email, then sign in.')
