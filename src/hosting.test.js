@@ -50,3 +50,33 @@ test('the installed PWA permits both portrait and landscape', () => {
   const config = readFileSync(root + 'vite.config.js', 'utf8')
   expect(config).not.toMatch(/orientation:\s*'portrait'/)
 })
+
+// Three settings in vite.config.js decide what a phone is actually sent, and a
+// tooling upgrade can change each of them without a single test going red:
+// the defaults moved under them between Vite 5 and Vite 8.
+describe('what the build ships', () => {
+  const config = readFileSync(root + 'vite.config.js', 'utf8')
+
+  test('the browser floor is stated, not left to the Vite default', () => {
+    // Left out, Vite 7+ builds for Safari/iOS 16.4 and Chrome 111 and an older
+    // phone gets syntax it cannot parse: a blank screen, and no error row,
+    // because the logger never loads either.
+    expect(config).toMatch(/target:\s*\[[^\]]*'safari14'/)
+    expect(config).toMatch(/target:\s*\[[^\]]*'chrome87'/)
+  })
+
+  test('CSS is still minified by esbuild', () => {
+    // Lightning CSS (the Vite 8 default) rewrites the stylesheet at that floor.
+    // Switching is fine, but it wants a look at every screen on both engines
+    // first: vitest runs with css: false and cannot see it.
+    expect(config).toMatch(/cssMinify:\s*'esbuild'/)
+  })
+
+  test('react, supabase and framer-motion each keep a vendor chunk of their own', () => {
+    // Rolldown refuses the object form of `manualChunks` and has deprecated the
+    // function form; `codeSplitting.groups` is what it reads.
+    const groups = /codeSplitting:\s*\{\s*groups:\s*\[([\s\S]*?)\n\s*\],/.exec(config)?.[1] ?? ''
+    expect([...groups.matchAll(/name:\s*'([^']+)'/g)].map((m) => m[1])).toEqual(['react', 'supabase', 'motion'])
+    expect(config).not.toMatch(/manualChunks\s*:/)
+  })
+})

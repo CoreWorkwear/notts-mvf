@@ -70,15 +70,35 @@ export default defineConfig({
     }),
   ],
   build: {
-    rollupOptions: {
+    // The oldest browsers the bundle is written for. This is the default Vite
+    // had up to version 6 and what this app has always shipped; from Vite 7 the
+    // default is Safari/iOS 16.4 and Chrome 111, which would quietly drop a
+    // player on an older phone. Raising the floor is a club decision, not a
+    // side effect of a tooling upgrade. CSS is lowered to the same floor.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
+    // Vite 8 minifies CSS with Lightning CSS by default. At the floor above it
+    // also rewrites the stylesheet (logical properties, container queries,
+    // light-dark()), and vitest runs with css: false, so nothing but the eye
+    // would catch a layout slip. esbuild is what minified the CSS before the
+    // upgrade; keeping it keeps the stylesheet the same. Vite no longer ships
+    // esbuild, hence the devDependency.
+    cssMinify: 'esbuild',
+    rolldownOptions: {
       output: {
         // Vendor libraries in their own chunks: a deploy that only touches app
         // code no longer invalidates ~500 kB of unchanged vendor bytes in the
         // PWA precache, and the browser parses them in parallel.
-        manualChunks: {
-          react: ['react', 'react-dom', 'react-router-dom'],
-          supabase: ['@supabase/supabase-js'],
-          motion: ['framer-motion'],
+        //
+        // Vite 8 bundles with Rolldown, which refuses the old object form of
+        // `manualChunks` outright. Groups match on the module path instead of
+        // the package name, and each takes its matches' own dependencies with
+        // it. Order matters: react comes first so the other two cannot claim it.
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](?:react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ },
+            { name: 'supabase', test: /[\\/]node_modules[\\/]@supabase[\\/]/ },
+            { name: 'motion', test: /[\\/]node_modules[\\/](?:framer-motion|motion-dom|motion-utils)[\\/]/ },
+          ],
         },
       },
     },
@@ -111,9 +131,16 @@ export default defineConfig({
       exclude: ['src/**/*.test.{js,jsx}', 'src/test/**', 'src/main.jsx'],
       reporter: ['text-summary', 'html', 'lcov'],
       reportsDirectory: './coverage',
-      // Measured 2026-09-24: lines 78.8 / statements 78.8 / functions 60.8 /
-      // branches 77.4 — the floor sits a couple of points under each.
-      thresholds: { lines: 76, statements: 76, functions: 58, branches: 74 },
+      // Measured 2026-12-17 on Vitest 5: lines 85.1 / statements 80.8 /
+      // functions 75.3 / branches 75.6. The floor sits a couple of points
+      // under each, except branches, which is held at the 74 it already was.
+      //
+      // These are not comparable with figures from before that date. Vitest 4
+      // changed how the v8 provider counts: it now reads the source's own
+      // syntax tree, so a file no test loads counts every branch it really has
+      // (Fees.jsx: 47) where it used to count as one. On the same code and the
+      // same tests, branches read 81.0 before and 72.1 after.
+      thresholds: { lines: 83, statements: 78, functions: 73, branches: 74 },
     },
   },
 })
