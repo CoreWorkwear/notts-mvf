@@ -3,7 +3,7 @@
 Run order (SQL editor, top to bottom), each as its own run:
 
 1. `migrations/0001_init_schema_and_rls.sql` — tables, helpers, triggers, RLS, grants.
-2. every later numbered migration in order, `0002_*` … `0059_*`, each as its own
+2. every later numbered migration in order, `0002_*` … `0060_*`, each as its own
    run. They are cumulative and the order matters. **Never re-run a migration
    older than the newest one already applied.** Several of them `alter policy`
    in place (0031 above all), so replaying one silently puts back policy bodies
@@ -64,6 +64,14 @@ T47–T49 check it landed. It does three things:
   in its metadata but no `profile_private` row.
 - **`payments` is own-row for a member, club-wide for a manager.** It was
   readable by every signed-off member.
+
+`0060_search_path_and_w3w_limit.sql` is the low-priority half of the same
+review and stands alone (no app or function change depends on it). It appends
+`pg_temp` to the `search_path` of every function in `public`, so a temporary
+table can never be read in place of a real one by a `security definer`
+function, and gives `fixtures.w3w` the 120-character ceiling
+`training_sessions.w3w` already had. T50 and T51 check it; T50 also fails for
+any definer function added later without `pg_temp` in its path.
 
 Files left behind before this change are cleared with
 `node scripts/sweep-player-photos.mjs` (dry run by default, `--delete` to

@@ -46,6 +46,9 @@
 --   • phone / date of birth are not left in the login metadata (the token)     [T47]
 --   • payments: own rows for a member, the club's for a manager                [T48]
 --   • a member can remove files from their own photo folder, and only those   [T49]
+-- 0060 (December 2026 review, low-priority database items):
+--   • every definer function searches pg_temp last                             [T50]
+--   • fixtures.w3w has a length ceiling                                        [T51]
 --
 -- Impersonates each user by setting the JWT claim + `authenticated` role, exactly
 -- as PostgREST does. Runs in a transaction that ROLLS BACK — repeatable, leaves
@@ -1356,6 +1359,45 @@ do $$ begin
     raise exception 'T49 FAIL: a member removed a file outside their own folder'; end if;
   raise notice 'T49 PASS: a member can clear their own photo files, and only those';
 end $$;
+
+
+-- 0060 (December 2026 review, low-priority database items) — T50, T51
+-- ============================================================================
+-- T50 — every SECURITY DEFINER function in public pins a search_path that
+-- names pg_temp, so a temporary table can never stand in for a real one.
+-- Fails by name while 0060 has not been run, and for any definer function
+-- added later without it.
+reset role;
+do $$
+declare missing text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.proname) into missing
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public' and p.prokind = 'f' and p.prosecdef
+     and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) c
+                      where c like 'search_path=%' and c ~ '(=|,)\s*"?pg_temp"?\s*(,|$)');
+  if missing is not null then
+    raise exception 'T50 FAIL: definer function(s) whose search_path does not name pg_temp. Run migration 0060 (or add pg_temp to a new one): %', missing; end if;
+
+  -- and the proof it matters: a temp table named like a real one changes nothing
+  create temp table profiles (id uuid, club_id uuid, role text, active boolean, approved boolean) on commit drop;
+  insert into pg_temp.profiles values ('a0000002-0000-0000-0000-000000000002', '11111111-1111-1111-1111-111111111111', 'admin', true, true);
+  if public.is_admin('a0000002-0000-0000-0000-000000000002') then
+    raise exception 'T50 FAIL: is_admin() read a temporary table called profiles and made a player a manager'; end if;
+  drop table pg_temp.profiles;
+  raise notice 'T50 PASS: definer functions search pg_temp last; a temp table cannot impersonate a real one';
+end $$;
+
+-- T51 — fixtures.w3w has a ceiling (training_sessions.w3w always did).
+select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare blocked boolean := false; begin
+  update fixtures set w3w = '///filled.count.soap' where id = 'd0000002-0000-0000-0000-000000000002';
+  begin update fixtures set w3w = repeat('x', 121) where id = 'd0000002-0000-0000-0000-000000000002';
+  exception when check_violation then blocked := true; end;
+  if not blocked then raise exception 'T51 FAIL: a 121-character what3words value was accepted. Run migration 0060'; end if;
+  raise notice 'T51 PASS: fixtures.w3w takes a real address and refuses an oversized one';
+end $$;
+reset role;
 
 
 -- ============================================================================
