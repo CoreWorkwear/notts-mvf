@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { readBuildStamp, linkedScripts } from '../scripts/build-stamp.mjs'
 
 // No-auth smoke layer — proves the real production bundle boots and renders in a
 // browser, and (critically) that a blocked form submit shows a VISIBLE,
@@ -61,4 +62,21 @@ test('a player can switch to "supporter" and the team picker disappears', async 
 test('the suite runs with reduced motion, as playwright.config.js asks', async ({ page }) => {
   await page.goto('/')
   expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true)
+})
+
+// The live check (scripts/check-live.mjs) finds out which commit is deployed by
+// reading the build stamp out of the bundle, and it can only be run against the
+// deployed site, after the merge. This asks the same question of the real
+// production build here, before it: when a bundler upgrade moved the stamp out
+// of the entry chunk, nothing failed until master was already red.
+test('the build stamp can be read from the scripts index.html links, as the live check reads it', async ({ request }) => {
+  const html = await (await request.get('/')).text()
+  expect(linkedScripts(html).length, 'scripts linked from index.html').toBeGreaterThan(0)
+  const found = await readBuildStamp(html, async (chunk) => {
+    const res = await request.get('/' + chunk)
+    if (!res.ok()) throw new Error(`${chunk} → ${res.status()}`)
+    return res.text()
+  })
+  expect(found.sha, 'build stamp in the served bundle').toMatch(/^[0-9a-f]{7}$/)
+  expect(found.entry, 'entry chunk').toMatch(/^assets\/.+\.js$/)
 })

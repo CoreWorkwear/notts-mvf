@@ -17,6 +17,8 @@
 //   --wait  how long to wait for the deploy (default 0: check whatever is live)
 // Exits 1 with a list of what failed. CI runs it on every push to master.
 
+import { readBuildStamp } from './build-stamp.mjs'
+
 const arg = (name) => {
   const i = process.argv.indexOf('--' + name)
   return i === -1 ? undefined : process.argv[i + 1]
@@ -39,15 +41,20 @@ async function get(path) {
 
 const isShell = (r) => r.status === 200 && /<div id="root">/.test(r.body)
 
-// The build stamp is "<version>+<short sha>", baked into the entry chunk
-// (vite.config.js → __APP_VERSION__). Returns the chunk's path too: the
-// service-worker check below uses it.
+// The build stamp is "<version>+<short sha>" (vite.config.js → __APP_VERSION__).
+// It can be in any script index.html links, not only the entry chunk, so
+// build-stamp.mjs looks through them all. Returns the entry chunk's path too:
+// the service-worker check below uses it.
 async function served() {
   const home = await get('/')
-  const entry = home.body.match(/assets\/index-[\w-]+\.js/)?.[0] ?? null
-  if (!entry) return { sha: null, entry: null }
-  const js = await get('/' + entry)
-  return { sha: js.body.match(/\d+\.\d+\.\d+\+([0-9a-f]{7})\b/)?.[1] ?? null, entry }
+  const { sha, entry } = await readBuildStamp(home.body, async (chunk) => {
+    const r = await get('/' + chunk)
+    // With the single-page fallback on, a chunk that is gone can come back as
+    // index.html with a 200. That is not a script.
+    if (r.status !== 200 || isShell(r)) throw new Error(`${chunk} → ${r.status}`)
+    return r.body
+  })
+  return { sha, entry }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

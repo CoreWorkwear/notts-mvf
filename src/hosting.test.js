@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
+import { entryChunk, linkedScripts, readBuildStamp } from '../scripts/build-stamp.mjs'
 
 // Cloudflare Pages decides how to route by which files exist under public/,
 // not by anything in src/ — so nothing else in the suite can see it break.
@@ -78,5 +79,74 @@ describe('what the build ships', () => {
     const groups = /codeSplitting:\s*\{\s*groups:\s*\[([\s\S]*?)\n\s*\],/.exec(config)?.[1] ?? ''
     expect([...groups.matchAll(/name:\s*'([^']+)'/g)].map((m) => m[1])).toEqual(['react', 'supabase', 'motion'])
     expect(config).not.toMatch(/manualChunks\s*:/)
+  })
+})
+
+// scripts/check-live.mjs asks the deployed site which commit it is serving by
+// finding the build stamp in the bundle. It read only the entry chunk. Vite 8
+// put the stamp in a shared chunk instead, and the first deploy after the
+// upgrade (17 Dec 2026) served the right build, passed every other live check,
+// and still turned master red with "could not read a build stamp".
+describe('finding the build stamp in what index.html links', () => {
+  const html = `<!doctype html><html><head>
+    <script>/* inline theme script: no src */</script>
+    <script type="module" crossorigin src="/assets/index-ZevruNb3.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dd404Og2.js">
+    <link rel="modulepreload" crossorigin href="/assets/react-DvDNzwtF.js">
+    <link rel="modulepreload" crossorigin href="/assets/AuthContext-CGQ5C4xl.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-BCx81O_p.css">
+    <link rel="manifest" href="/manifest.webmanifest"></head><body><div id="root"></div></body></html>`
+  const reader = (files) => async (chunk) => {
+    if (!(chunk in files)) throw new Error('404 ' + chunk)
+    return files[chunk]
+  }
+
+  test('scripts are the entry first, then the preloads, and nothing that is not a script', () => {
+    expect(entryChunk(html)).toBe('assets/index-ZevruNb3.js')
+    expect(linkedScripts(html)).toEqual([
+      'assets/index-ZevruNb3.js',
+      'assets/rolldown-runtime-Dd404Og2.js',
+      'assets/react-DvDNzwtF.js',
+      'assets/AuthContext-CGQ5C4xl.js',
+    ])
+  })
+
+  test('a stamp in a preloaded chunk is found (the Vite 8 layout)', async () => {
+    const found = await readBuildStamp(html, reader({
+      'assets/index-ZevruNb3.js': 'import"./AuthContext-CGQ5C4xl.js";console.log("no stamp here")',
+      'assets/rolldown-runtime-Dd404Og2.js': 'export{}',
+      'assets/react-DvDNzwtF.js': 'var version="18.3.1";',
+      'assets/AuthContext-CGQ5C4xl.js': 'var build="0.1.0+eb5e013";',
+    }))
+    expect(found).toEqual({ sha: 'eb5e013', chunk: 'assets/AuthContext-CGQ5C4xl.js', entry: 'assets/index-ZevruNb3.js' })
+  })
+
+  test('a stamp in the entry chunk is still found there first (the Vite 5 layout)', async () => {
+    const found = await readBuildStamp(html, reader({
+      'assets/index-ZevruNb3.js': 'var build="0.1.0+359e4b5";',
+      'assets/AuthContext-CGQ5C4xl.js': 'var build="0.1.0+0000000";',
+    }))
+    expect(found.sha).toBe('359e4b5')
+    expect(found.chunk).toBe('assets/index-ZevruNb3.js')
+  })
+
+  test('a chunk that cannot be read is skipped, not fatal', async () => {
+    const found = await readBuildStamp(html, reader({ 'assets/AuthContext-CGQ5C4xl.js': 'var build="0.1.0+eb5e013";' }))
+    expect(found.sha).toBe('eb5e013')
+  })
+
+  test('no stamp anywhere is reported as none, with the entry still named for the service-worker check', async () => {
+    const found = await readBuildStamp(html, reader({ 'assets/index-ZevruNb3.js': 'var version="18.3.1";' }))
+    expect(found).toEqual({ sha: null, chunk: null, entry: 'assets/index-ZevruNb3.js' })
+  })
+
+  test('a page with no scripts at all (a login wall, an error page) finds nothing and does not throw', async () => {
+    expect(await readBuildStamp('<html><body>Sign in</body></html>', reader({}))).toEqual({ sha: null, chunk: null, entry: null })
+  })
+
+  test('check-live.mjs goes through it rather than reading the entry chunk alone', () => {
+    const script = readFileSync(root + 'scripts/check-live.mjs', 'utf8')
+    expect(script).toMatch(/readBuildStamp\(/)
+    expect(script).not.toMatch(/assets\\\/index-/)
   })
 })
