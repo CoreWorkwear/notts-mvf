@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Nottinghamshire MvF — team hub (PWA on Supabase + Cloudflare)",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -33,7 +36,7 @@
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@vitejs/plugin-react": "^6.3.1",
-    "@vitest/coverage-v8": "^2.1.9",
+    "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
@@ -43,7 +46,7 @@
     "sharp": "^0.35.5",
     "vite": "^8.4.4",
     "vite-plugin-pwa": "^1.3.0",
-    "vitest": "^2.1.9",
+    "vitest": "^5.1.2",
     "web-push": "^3.6.7"
   }
 }

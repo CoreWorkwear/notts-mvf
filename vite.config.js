@@ -131,9 +131,16 @@ export default defineConfig({
       exclude: ['src/**/*.test.{js,jsx}', 'src/test/**', 'src/main.jsx'],
       reporter: ['text-summary', 'html', 'lcov'],
       reportsDirectory: './coverage',
-      // Measured 2026-09-24: lines 78.8 / statements 78.8 / functions 60.8 /
-      // branches 77.4 — the floor sits a couple of points under each.
-      thresholds: { lines: 76, statements: 76, functions: 58, branches: 74 },
+      // Measured 2026-12-17 on Vitest 5: lines 85.1 / statements 80.8 /
+      // functions 75.3 / branches 75.6. The floor sits a couple of points
+      // under each, except branches, which is held at the 74 it already was.
+      //
+      // These are not comparable with figures from before that date. Vitest 4
+      // changed how the v8 provider counts: it now reads the source's own
+      // syntax tree, so a file no test loads counts every branch it really has
+      // (Fees.jsx: 47) where it used to count as one. On the same code and the
+      // same tests, branches read 81.0 before and 72.1 after.
+      thresholds: { lines: 83, statements: 78, functions: 73, branches: 74 },
     },
   },
 })
