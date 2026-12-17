@@ -5,6 +5,7 @@ import { MIN_PASSWORD, POSITIONS, TEAM_ORDER, TEAMS } from '../lib/constants'
 import Crest from '../components/Crest'
 import Toast from '../components/Toast'
 import Segmented from '../components/Segmented'
+import PrivacyNotice from '../components/PrivacyNotice'
 
 // Login + Register. Register captures everything the trigger needs; the server
 // forces player / not-eligible regardless of what we send (HANDOVER §3).
@@ -216,6 +217,9 @@ export default function Auth() {
                 </details>
               </>
             )}
+
+            {/* Said BEFORE the button that hands the details over, not after. */}
+            <PrivacyNotice />
 
             <button className="btn btn-primary btn-block mt-2" disabled={busy}>{busy ? 'Signing you up…' : isPlayer ? 'Join the squad' : 'Sign up'}</button>
           </form>
