@@ -49,11 +49,13 @@
 -- 0060 (December 2026 review, low-priority database items):
 --   • every definer function searches pg_temp last                             [T50]
 --   • fixtures.w3w has a length ceiling                                        [T51]
+-- 0061 (inactive account write lock):
+--   • removed accounts cannot self-edit profiles or private PII                [T52]
 --
 -- Impersonates each user by setting the JWT claim + `authenticated` role, exactly
 -- as PostgREST does. Runs in a transaction that ROLLS BACK — repeatable, leaves
 -- nothing behind. Every check RAISEs on failure; reaching "ALL RLS TESTS PASSED"
--- means green. Run AFTER 0001…0037 + seed.
+-- means green. Run AFTER 0001…0061 + seed.
 -- ============================================================================
 
 begin;
@@ -1443,6 +1445,70 @@ do $$ declare blocked boolean := false; begin
   exception when check_violation then blocked := true; end;
   if not blocked then raise exception 'T51 FAIL: a 121-character what3words value was accepted. Run migration 0060'; end if;
   raise notice 'T51 PASS: fixtures.w3w takes a real address and refuses an oversized one';
+end $$;
+reset role;
+
+
+-- 0061 (inactive account write lock) — T52
+-- ============================================================================
+-- T52 — a removed account keeps the own-row reads asserted by T34, but cannot
+-- use a retained session to change its displayed identity or private PII, or
+-- recreate a missing private row. Active self-service and same-club manager
+-- administration remain available.
+select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+do $$ declare n int; begin
+  update profiles set first_name = 'Defaced' where id = auth.uid();
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'T52 FAIL: a removed account updated its profile'; end if;
+
+  update profile_private set phone = '07000000000' where profile_id = auth.uid();
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'T52 FAIL: a removed account updated its private PII'; end if;
+end $$;
+reset role;
+do $$ begin
+  if (select first_name from profiles where id = 'a0000018-0000-0000-0000-000000000018') <> 'Ray' then
+    raise exception 'T52 FAIL: the removed account profile change persisted'; end if;
+  if (select phone from profile_private where profile_id = 'a0000018-0000-0000-0000-000000000018') <> '07700900008' then
+    raise exception 'T52 FAIL: the removed account PII change persisted'; end if;
+  delete from profile_private where profile_id = 'a0000018-0000-0000-0000-000000000018';
+end $$;
+
+select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+do $$ declare blocked boolean := false; begin
+  begin
+    insert into profile_private (profile_id, email, phone)
+    values (auth.uid(), 'replacement@test.notts', '07000000000');
+  exception when insufficient_privilege then blocked := true;
+  end;
+  if not blocked then raise exception 'T52 FAIL: a removed account recreated its private row'; end if;
+end $$;
+
+-- The same-club manager can still maintain and restore an inactive account.
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare n int; begin
+  update profiles set first_name = 'Manager Edit'
+   where id = 'a0000018-0000-0000-0000-000000000018';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: a same-club manager cannot update an inactive profile'; end if;
+
+  insert into profile_private (profile_id, email, phone)
+  values ('a0000018-0000-0000-0000-000000000018', 'removed@test.notts', '07700900008');
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: a same-club manager cannot restore inactive private PII'; end if;
+end $$;
+
+-- An active member retains both public-profile and private-PII self-service.
+reset role; select pg_temp.act_as('a0000002-0000-0000-0000-000000000002'); set local role authenticated;
+do $$ declare n int; begin
+  update profiles set first_name = 'Active Edit' where id = auth.uid();
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: an active member cannot update their profile'; end if;
+
+  update profile_private set phone = '07700900022' where profile_id = auth.uid();
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: an active member cannot update their private PII'; end if;
+  raise notice 'T52 PASS: inactive self-writes are blocked; active self-service and manager administration remain';
 end $$;
 reset role;
 
