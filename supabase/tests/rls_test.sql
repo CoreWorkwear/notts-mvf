@@ -49,11 +49,14 @@
 -- 0060 (December 2026 review, low-priority database items):
 --   • every definer function searches pg_temp last                             [T50]
 --   • fixtures.w3w has a length ceiling                                        [T51]
+-- 0062 (NOT-53, removed accounts):
+--   • an account set to Inactive cannot change its own name, photo, positions
+--     or contact details, and is refused with an error, not 0 rows            [T52]
 --
 -- Impersonates each user by setting the JWT claim + `authenticated` role, exactly
 -- as PostgREST does. Runs in a transaction that ROLLS BACK — repeatable, leaves
 -- nothing behind. Every check RAISEs on failure; reaching "ALL RLS TESTS PASSED"
--- means green. Run AFTER 0001…0037 + seed.
+-- means green. Run AFTER 0001…0062 + seed.
 -- ============================================================================
 
 begin;
@@ -1445,6 +1448,181 @@ do $$ declare blocked boolean := false; begin
   raise notice 'T51 PASS: fixtures.w3w takes a real address and refuses an oversized one';
 end $$;
 reset role;
+
+
+-- 0062 (NOT-53, removed accounts) — T52
+-- ============================================================================
+-- T52 — setting someone to Inactive does not end their sign-in, so the database
+-- has to refuse changes to their own name, photo, positions and contact
+-- details. The refusal must be an ERROR (42501): a rule that only filters the
+-- row out reports success with 0 rows, and the app would say it saved.
+--
+-- Every way in is tried as a removed player, supporter and second manager, and
+-- undone before the next, so one hole cannot hide another. Whatever got through
+-- is reported once, at the end, by rule. Fails by name while 0062 has not been
+-- run. The other half proves nobody else lost anything, waiting for sign-off
+-- included: the rule asks for active and nothing more.
+reset role;
+select set_config('mvf.t52_holes', '', true);
+
+-- One attempt, as whoever is signed in. Refused by the rule is the only pass.
+create or replace function pg_temp.t52_try(who text, rule text, what text, stmt text) returns void language plpgsql as $$
+declare n int; outcome text;
+begin
+  begin
+    execute stmt;
+    get diagnostics n = row_count;
+    outcome := case when n = 0 then 'ignored without an error'
+                    when (select active from profiles where id = auth.uid()) then 'saved, and they are Active again'
+                    else 'saved' end;
+    raise exception using errcode = 'T5200', message = outcome;   -- undo it before the next attempt
+  exception
+    when sqlstate 'T5200' then outcome := sqlerrm;
+    when insufficient_privilege then
+      outcome := case when sqlerrm like '%row-level security policy%' then null else 'refused, but not by the rule: ' || sqlerrm end;
+  end;
+  if outcome is not null then
+    perform set_config('mvf.t52_holes', current_setting('mvf.t52_holes') || rule || '|' || who || ' ' || what || ' ' || outcome || E'\n', true);
+  end if;
+end $$;
+
+create or replace function pg_temp.t52_try_all(who text) returns void language plpgsql as $$
+begin
+  perform pg_temp.t52_try(who, 'profiles_update', 'name',
+    $q$update profiles set first_name = 'Changed', last_name = 'Name' where id = auth.uid()$q$);
+  perform pg_temp.t52_try(who, 'profiles_update', 'photo',
+    $q$update profiles set photo_url = 'https://vgeosccpwsdosbcnpcve.supabase.co/storage/v1/object/public/media/crest/t52.png' where id = auth.uid()$q$);
+  perform pg_temp.t52_try(who, 'profiles_update', 'positions',
+    $q$update profiles set positions = '{ST}', preferred = 'ST' where id = auth.uid()$q$);
+  -- protect_profile_columns puts active back before the rule is checked. If it
+  -- ever stops doing that, this is the attempt that gets through.
+  perform pg_temp.t52_try(who, 'profiles_update', 'name with active = true',
+    $q$update profiles set first_name = 'Changed', active = true where id = auth.uid()$q$);
+  perform pg_temp.t52_try(who, 'profile_private_update', 'contact details',
+    $q$update profile_private set phone = '07700900118', dob = date '1991-03-04', ec_name = 'Dee Gone', ec_phone = '07700900119' where profile_id = auth.uid()$q$);
+  perform pg_temp.t52_try(who, 'profile_private_update', 'contact details by upsert',
+    $q$insert into profile_private (profile_id, email, phone) values (auth.uid(), 'changed@test.notts', '07700900118')
+       on conflict (profile_id) do update set phone = excluded.phone$q$);
+end $$;
+
+-- Someone who must still be able to save their own details, both halves.
+create or replace function pg_temp.t52_must_save(who text) returns void language plpgsql as $$
+declare n int; half text := 'name';
+begin
+  update profiles set last_name = last_name || ' T' where id = auth.uid();
+  get diagnostics n = row_count;
+  if n = 1 then
+    half := 'contact details';
+    update profile_private set phone = '07700900052' where profile_id = auth.uid();
+    get diagnostics n = row_count;
+  end if;
+  if n <> 1 then raise exception 'T52 FAIL: % can no longer save their own % (% rows)', who, half, n; end if;
+exception when insufficient_privilege then
+  raise exception 'T52 FAIL: % can no longer save their own % (%)', who, half, sqlerrm;
+end $$;
+grant execute on function pg_temp.t52_try(text, text, text, text), pg_temp.t52_try_all(text), pg_temp.t52_must_save(text) to authenticated;
+
+-- A manager sets a second manager (uM) and a supporter (uS) to Inactive, signed
+-- in as a manager, which is how it happens in Players. uI is already removed.
+select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare n int; begin
+  update profiles set active = false
+   where id in ('a0000006-0000-0000-0000-000000000006', 'a0000017-0000-0000-0000-000000000017') and active;
+  get diagnostics n = row_count;
+  if n <> 2 then raise exception 'T52 FAIL: a manager set % of 2 people to Inactive', n; end if;
+end $$;
+
+reset role; select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+select pg_temp.t52_try_all('player');
+reset role; select pg_temp.act_as('a0000017-0000-0000-0000-000000000017'); set local role authenticated;
+select pg_temp.t52_try_all('supporter');
+reset role; select pg_temp.act_as('a0000006-0000-0000-0000-000000000006'); set local role authenticated;
+select pg_temp.t52_try_all('manager');
+
+-- With no contact row at all, only the insert rule stands in the way.
+reset role;
+delete from profile_private where profile_id = 'a0000018-0000-0000-0000-000000000018';
+select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+select pg_temp.t52_try('player', 'profile_private_insert', 'missing contact row',
+  $q$insert into profile_private (profile_id, email, phone) values (auth.uid(), 'changed@test.notts', '07700900118')$q$);
+
+-- Players still works on someone who is removed: put the contact row back,
+-- correct their details (the fields PlayerForm sends), then bring them back.
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare n int; begin
+  insert into profile_private (profile_id, email, phone)
+  values ('a0000018-0000-0000-0000-000000000018', 'removed@test.notts', '07700900008');
+  update profiles set first_name = 'Ray', last_name = 'Gone', positions = '{CB}', preferred = 'CB',
+                      role = 'player', active = false, is_player = true, approved = true
+   where id = 'a0000018-0000-0000-0000-000000000018';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: a manager can no longer edit someone who is removed'; end if;
+  update profile_private set phone = '07700900018' where profile_id = 'a0000018-0000-0000-0000-000000000018';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'T52 FAIL: a manager can no longer edit the contact details of someone who is removed'; end if;
+  if (select active from profiles where id = 'a0000018-0000-0000-0000-000000000018') then
+    raise exception 'T52 FAIL: editing someone who is removed brought them back'; end if;
+  update profiles set active = true where id = 'a0000018-0000-0000-0000-000000000018';
+  get diagnostics n = row_count;
+  if n <> 1 or not (select active from profiles where id = 'a0000018-0000-0000-0000-000000000018') then
+    raise exception 'T52 FAIL: a manager can no longer bring someone back'; end if;
+end $$;
+
+-- Brought back, they save on the same sign-in. That is also what shows the
+-- refusals above came from the rule and not from the test. Removed again, refused again.
+reset role; select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+select pg_temp.t52_must_save('someone set back to Active');
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+update profiles set active = false where id = 'a0000018-0000-0000-0000-000000000018';
+reset role; select pg_temp.act_as('a0000018-0000-0000-0000-000000000018'); set local role authenticated;
+select pg_temp.t52_try_all('player removed a second time');
+
+-- Everyone else saves as before.
+reset role; select pg_temp.act_as('a0000002-0000-0000-0000-000000000002'); set local role authenticated;
+select pg_temp.t52_must_save('an active player');
+reset role; select pg_temp.act_as('a0000008-0000-0000-0000-000000000008'); set local role authenticated;
+select pg_temp.t52_must_save('an active supporter');
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+select pg_temp.t52_must_save('an active manager');
+reset role; select pg_temp.act_as('a0000019-0000-0000-0000-000000000019'); set local role authenticated;
+select pg_temp.t52_must_save('a manager whose sign-off flag was never set');
+reset role; select pg_temp.act_as('a0000005-0000-0000-0000-000000000005'); set local role authenticated;
+select pg_temp.t52_must_save('a member of another club');
+reset role; select pg_temp.act_as('a0000004-0000-0000-0000-000000000004'); set local role authenticated;
+do $$ begin
+  if (select approved from profiles where id = auth.uid()) then
+    raise exception 'T52 SETUP: a0000004 is meant to be waiting for sign-off here'; end if;
+end $$;
+select pg_temp.t52_must_save('someone waiting for sign-off');
+-- The insert rule asks for active and nothing more, too.
+reset role;
+delete from profile_private where profile_id = 'a0000004-0000-0000-0000-000000000004';
+select pg_temp.act_as('a0000004-0000-0000-0000-000000000004'); set local role authenticated;
+do $$ begin
+  insert into profile_private (profile_id, email, phone) values (auth.uid(), 'pending@test.notts', '07700900004');
+exception when insufficient_privilege then
+  raise exception 'T52 FAIL: someone waiting for sign-off can no longer add their own contact row (%)', sqlerrm;
+end $$;
+
+-- And a manager still signs people off.
+reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
+do $$ declare n int; begin
+  update profiles set approved = true where id = 'a0000004-0000-0000-0000-000000000004';
+  get diagnostics n = row_count;
+  if n <> 1 or not (select approved from profiles where id = 'a0000004-0000-0000-0000-000000000004') then
+    raise exception 'T52 FAIL: a manager can no longer sign someone off'; end if;
+end $$;
+
+reset role;
+do $$ declare holes text; begin
+  select string_agg(format('%s [%s]', rule, tries), '; ' order by rule) into holes
+    from (select split_part(h, '|', 1) as rule, string_agg(split_part(h, '|', 2), ', ' order by ord) as tries
+            from unnest(string_to_array(current_setting('mvf.t52_holes'), E'\n')) with ordinality as t(h, ord)
+           where h <> '' group by 1) g;
+  if holes is not null then
+    raise exception 'T52 FAIL: a removed account can still change its own details, or is not told it was refused. Run migration 0062. %', holes; end if;
+  raise notice 'T52 PASS: removed players, supporters and managers cannot change their own details, and are told so; everyone else saves as before';
+end $$;
 
 
 -- ============================================================================
