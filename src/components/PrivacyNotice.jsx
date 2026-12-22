@@ -6,6 +6,7 @@
 // sentence with it:
 //   who sees what      profiles_select / profile_private_select (0033, 0039)
 //   signed off first   current_club_id() (0039)
+//   change your own    profiles_update / profile_private_update (0062)
 //   subs               the ledger (0045 on); card details stay with Stripe Checkout
 //   leaving            anonymise_and_delete_profile + admin-delete-player; the
 //                      ledger keeps player_name, match records keep the name
@@ -35,7 +36,7 @@ export default function PrivacyNotice({ lead = true }) {
           <dt>Leaving</dt>
           <dd>Ask a manager to delete your account. Your login, contact details and photo are removed. Goals, assists, line-ups and Man of the Match awards stay in the match records under your name, and so does the club's record of subs you paid.</dd>
           <dt>Your details, your say</dt>
-          <dd>You can see your details, and change most of them, under You at any time. For a copy of what the club holds, or anything else about your details, speak to a manager.</dd>
+          <dd>Once a manager has signed you off, you can see your details and change most of them under You, for as long as your account is active. For a copy of what the club holds, or anything else about your details, speak to a manager.</dd>
         </dl>
       </details>
     </div>

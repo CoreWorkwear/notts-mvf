@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, test, expect } from 'vitest'
-import { describeError, friendlyError, isNetworkError, isAuthStale, isClockSkew, isPermissionDenied } from './errors'
+import { describeError, friendlyError, isNetworkError, isAuthStale, isClockSkew, isPermissionDenied, ownSaveError } from './errors'
 
 describe('describeError — stack cap', () => {
   test('a huge stack is capped so the row stays under the DB context check', () => {
@@ -93,4 +94,37 @@ describe('friendlyError — club-voice copy a player can act on', () => {
       .map((e) => friendlyError(e)).join(' ')
     expect(all).not.toMatch(/schedule|roster|soccer|field/i)
   })
+})
+
+describe('ownSaveError: why a change to your own details did not save', () => {
+  const refused = { code: '42501', message: 'new row violates row-level security policy for table "profiles"' }
+
+  test('refused on an Inactive account: the words on the Account inactive screen', () => {
+    expect(ownSaveError(refused, { active: false }, 'fallback')).toBe('Account inactive. Contact your manager.')
+  })
+
+  test('refused on an Active account, or one we could not read: never a guess', () => {
+    for (const profile of [{ active: true }, {}, null, undefined]) {
+      expect(ownSaveError(refused, profile, 'fallback')).toBe('Permission denied.')
+    }
+  })
+
+  // Set to Inactive, refused, brought back, then the sign-in lapses: the app still
+  // holds the old status and cannot read a new one. Same code, different refusal.
+  test('a lapsed sign-in is never put down to an Inactive account, even one we last read as Inactive', () => {
+    expect(ownSaveError({ code: '42501', message: 'permission denied for table profiles' }, { active: false }, 'fallback')).toBe('Permission denied.')
+  })
+
+  test('a failure that is not a refusal is not blamed on the account', () => {
+    expect(ownSaveError(new TypeError('Failed to fetch'), { active: false }, 'fallback')).toMatch(/connection/i)
+    expect(ownSaveError({ message: 'odd' }, { active: false }, 'fallback')).toBe('fallback')
+  })
+})
+
+// src/lib/supabase.js refuses a write itself while the phone is offline, in its
+// own words. They have to be recognised here or the person is told to try again.
+test('a write stopped because the phone is offline reads as a connection problem', () => {
+  const line = readFileSync('src/lib/supabase.js', 'utf8').match(/new TypeError\("([^"]*offline[^"]*)"\)/)[1]
+  expect(isNetworkError(new TypeError(line))).toBe(true)
+  expect(friendlyError(new TypeError(line), 'fallback')).toBe('Connection failed. Check your connection and try again.')
 })

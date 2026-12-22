@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest'
-import { render as renderView, screen, waitFor } from '@testing-library/react'
+import { act, render as renderView, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 
@@ -11,37 +11,41 @@ import userEvent from '@testing-library/user-event'
 const store = vi.hoisted(() => ({
   priv: { email: 'joe@x.com', phone: '07700900000', dob: null, ec_name: null, ec_phone: null },
   privErr: null,
+  saveErr: null,
 }))
 vi.mock('../lib/supabase', () => {
   const q = {
     select: () => q,
     eq: () => q,
+    update: () => ({ eq: () => Promise.resolve({ error: store.saveErr }) }),
     maybeSingle: () => Promise.resolve(store.privErr ? { data: null, error: store.privErr } : { data: store.priv, error: null }),
   }
   return { supabase: { from: () => q } }
 })
-vi.mock('../lib/logger', () => ({ logError: vi.fn() }))
+const log = vi.hoisted(() => ({ logError: vi.fn() }))
+vi.mock('../lib/logger', () => log)
 const release = vi.hoisted(() => ({ enabled: false, error: false, retry: vi.fn() }))
 vi.mock('../hooks/usePaymentsRelease', () => ({ usePaymentsRelease: () => release }))
 vi.mock('../components/PlayerAccount', () => ({ default: ({ profileId }) => <section aria-label="Player account">Account for {profileId}</section> }))
-const who = vi.hoisted(() => ({ account: { approved: true, active: true }, isRealAdmin: false }))
+const who = vi.hoisted(() => ({ account: { approved: true, active: true }, isRealAdmin: false, refreshProfile: vi.fn() }))
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     profile: { id: 'me', first_name: 'Joe', last_name: 'Bloggs', positions: [], preferred: null, photo_url: null, is_player: true, ...who.account },
     teamKeys: [],
     isRealAdmin: who.isRealAdmin,
-    refreshProfile: vi.fn(),
+    refreshProfile: who.refreshProfile,
   }),
 }))
 vi.mock('../components/NotificationToggle', () => ({ default: () => null }))
 const upload = vi.hoisted(() => ({ props: null }))
 vi.mock('../components/ImageUpload', () => ({ default: (props) => { upload.props = props; return <button>{props.label}</button> } }))
-vi.mock('../components/ProfileEdit', () => ({ default: ({ open }) => (open ? <div data-testid="edit-sheet" /> : null) }))
+const sheet = vi.hoisted(() => ({ props: null }))
+vi.mock('../components/ProfileEdit', () => ({ default: (props) => { sheet.props = props; return props.open ? <div data-testid="edit-sheet" /> : null } }))
 
 import Profile from './Profile'
 const render = ui => renderView(<MemoryRouter>{ui}</MemoryRouter>)
 
-beforeEach(() => { store.privErr = null; who.account = { approved: true, active: true }; who.isRealAdmin = false; upload.props = null; release.enabled = false; release.error = false })
+beforeEach(() => { store.privErr = null; store.saveErr = null; log.logError.mockClear(); who.refreshProfile.mockClear(); who.account = { approved: true, active: true }; who.isRealAdmin = false; upload.props = null; release.enabled = false; release.error = false })
 
 describe('Profile — release gated account placement', () => {
   test('disabled club preserves the original details view', async () => {
@@ -122,5 +126,33 @@ describe('Profile — the photo upload is for signed-off members', () => {
     who.account = { approved: true, active: false }
     render(<Profile />)
     expect(screen.queryByRole('button', { name: /add your photo/i })).toBeNull()
+  })
+})
+
+// NOT-53. Set to Inactive while You is open: the database refuses what they save,
+// and only reading the account again tells the page why.
+describe('Profile: a save refused because the account is now Inactive', () => {
+  const REFUSED = { code: '42501', message: 'new row violates row-level security policy for table "profiles"' }
+
+  test('the edit sheet and the photo can both read the account again', () => {
+    render(<Profile />)
+    expect(sheet.props.onRefused).toBe(who.refreshProfile)
+    expect(upload.props.onRefused).toBe(who.refreshProfile)
+    expect(upload.props.account).toMatchObject({ id: 'me', active: true })
+  })
+
+  test('a refused photo goes back to the uploader to explain, and is logged', async () => {
+    store.saveErr = REFUSED
+    render(<Profile />)
+    await expect(upload.props.onUploaded('https://cdn/new.png')).rejects.toBe(REFUSED)
+    expect(log.logError.mock.calls).toEqual([['write', REFUSED, { op: 'avatar' }]])
+    expect(who.refreshProfile).not.toHaveBeenCalled() // the uploader does that, once
+  })
+
+  test('a photo that fails for any other reason is still explained on the page', async () => {
+    store.saveErr = { message: 'odd' }
+    render(<Profile />)
+    await act(() => upload.props.onUploaded('https://cdn/new.png'))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save your photo. Try again.")
   })
 })

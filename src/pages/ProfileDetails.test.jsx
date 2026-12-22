@@ -2,15 +2,16 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-const state = vi.hoisted(() => ({ fail: false, updates: [], refresh: vi.fn() }))
+const state = vi.hoisted(() => ({ fail: false, refuse: null, updates: [], refresh: vi.fn() }))
+vi.mock('../lib/logger', () => ({ logError: vi.fn() }))
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ profile: { id: 'me', club_id: 'club', first_name: 'Joe', last_name: 'Bloggs', positions: ['GK'], preferred: 'GK' }, refreshProfile: state.refresh }) }))
 vi.mock('../hooks/usePaymentsRelease', () => ({ usePaymentsRelease: () => ({ enabled: true }) }))
 vi.mock('../lib/supabase', () => ({ supabase: { from: table => {
-  const query = { select: () => query, eq: () => query, maybeSingle: async () => state.fail ? { error: { message: 'offline' } } : { data: { email: 'joe@example.com', phone: '07700900123', dob: '1990-01-02', ec_name: 'Jane', ec_phone: '07700900456' } }, update: payload => { state.updates.push({ table, payload }); return { eq: async () => ({ error: null }) } } }
+  const query = { select: () => query, eq: () => query, maybeSingle: async () => state.fail ? { error: { message: 'offline' } } : { data: { email: 'joe@example.com', phone: '07700900123', dob: '1990-01-02', ec_name: 'Jane', ec_phone: '07700900456' } }, update: payload => { state.updates.push({ table, payload }); return { eq: async () => ({ error: state.refuse }) } } }
   return query
 } } }))
 import ProfileDetails from './ProfileDetails'
-beforeEach(() => { state.fail = false; state.updates = []; state.refresh.mockClear() })
+beforeEach(() => { state.fail = false; state.refuse = null; state.updates = []; state.refresh.mockClear() })
 const view = () => render(<MemoryRouter initialEntries={['/you/details']}><Routes><Route path="/you/details" element={<ProfileDetails />} /><Route path="/you" element={<h1>You overview</h1>} /></Routes></MemoryRouter>)
 
 test('private details require a successful load; retry restores existing details before enabling save', async () => {
@@ -50,3 +51,12 @@ test('an existing member can read how their details are used where they edit the
   expect(screen.getByText(/only ever shown to you and the club's managers/i)).toBeInTheDocument()
 })
 
+test('a refused save reads the account again and stays on the page', async () => {
+  state.refuse = { code: '42501', message: 'new row violates row-level security policy for table "profiles"' }
+  view()
+  await screen.findByLabelText('Phone')
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Permission denied.')
+  expect(state.refresh).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('heading', { name: 'You overview' })).not.toBeInTheDocument()
+})
