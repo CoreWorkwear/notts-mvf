@@ -5,12 +5,16 @@ import Toast from './Toast'
 import { supabase } from '../lib/supabase'
 import { POSITIONS } from '../lib/constants'
 import { validatePlayer } from '../lib/players'
+import { isNetworkError, isPermissionDenied, ownSaveError } from '../lib/errors'
+import { logError } from '../lib/logger'
 
 // A player edits their OWN details. Everything personal is editable — name, phone,
 // date of birth, emergency contact, positions, preferred — but NOT email (the
 // account hangs off it; the manager changes that) and NOT role/team/approval
 // (admin-only, and the DB's protect-profile-columns trigger enforces that anyway).
-export default function ProfileEdit({ open, onClose, profile, onSaved, mode = 'sheet' }) {
+// `onRefused` reads the account again: the database refuses a save from someone
+// set to Inactive since the page loaded, and the page is the last to know.
+export default function ProfileEdit({ open, onClose, profile, onSaved, onRefused, mode = 'sheet' }) {
   const detailsOnly = mode === 'details'
   const id = useId()
   const Wrapper = detailsOnly ? Fragment : Sheet
@@ -24,7 +28,10 @@ export default function ProfileEdit({ open, onClose, profile, onSaved, mode = 's
   const [preferred, setPreferred] = useState('')
 
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(null) // a validation line, or the error a save came back with
+  // Worded on every render, not in the save handler: that still holds the account
+  // as it was when Save was tapped, and why it was refused depends on it now.
+  const message = !error || typeof error === 'string' ? error : ownSaveError(error, profile, "Couldn't save your details. Try again.")
   const [invalid, setInvalid] = useState(new Set())
   const clearInvalid = (k) => setInvalid((s) => { if (!s.has(k)) return s; const n = new Set(s); n.delete(k); return n })
   const formRef = useRef(null)
@@ -78,7 +85,9 @@ export default function ProfileEdit({ open, onClose, profile, onSaved, mode = 's
       if (pvErr) throw pvErr
       onSaved?.(); onClose()
     } catch (err) {
-      setError(err.message)
+      if (!isNetworkError(err)) logError('write', err, { op: 'profileEdit' })
+      if (isPermissionDenied(err)) await onRefused?.()
+      setError(err)
     } finally {
       setBusy(false)
     }
@@ -86,7 +95,7 @@ export default function ProfileEdit({ open, onClose, profile, onSaved, mode = 's
 
   return (
     <Wrapper {...(detailsOnly ? {} : { open, onClose })}>
-      <Toast message={error} tone="error" onDismiss={() => setError(null)} />
+      <Toast message={message} tone="error" onDismiss={() => setError(null)} />
       {!detailsOnly && <h2 className="display" style={{ fontSize: 'var(--type-title)' }}>Edit your details</h2>}
 
       <form className="col gap-3 mt-4" onSubmit={onSubmit} ref={formRef}>

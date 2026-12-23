@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import { logError } from '../lib/logger'
-import { friendlyError } from '../lib/errors'
+import { friendlyError, isPermissionDenied } from '../lib/errors'
 import { saveProfilePhoto } from '../lib/storage'
 import { TEAMS } from '../lib/constants'
 import NotificationToggle from '../components/NotificationToggle'
@@ -19,8 +19,8 @@ import { PlayerCheckoutReturn } from '../components/PlayerCheckout'
 
 // You / Profile. Shows the real record + badges, lets the player set their own
 // avatar and edit their own details — everything except email (the account hangs
-// off it). RLS lets you write your own row; the protect trigger blocks the
-// privileged columns regardless.
+// off it). RLS lets you write your own row while your account is active (0062);
+// the protect trigger blocks the privileged columns regardless.
 export default function Profile() {
   const { profile, teamKeys, isRealAdmin, refreshProfile } = useAuth()
   const payments = usePaymentsRelease(profile?.id, profile?.club_id)
@@ -81,10 +81,13 @@ export default function Profile() {
             folder={`players/${profile.id}`} shape="round" maxDim={512}
             current={profile.photo_url}
             label={profile.photo_url ? 'Change your photo' : 'Add your photo'}
+            account={profile} onRefused={refreshProfile}
             onUploaded={async (url) => {
               const { error } = await saveProfilePhoto(profile.id, url, profile.photo_url)
-              if (error) { setError(friendlyError(error, "Couldn't save your photo. Try again.")); logError('write', error, { op: 'avatar' }) }
-              else refreshProfile?.()
+              if (!error) { refreshProfile?.(); return }
+              logError('write', error, { op: 'avatar' })
+              if (isPermissionDenied(error)) throw error // ImageUpload reads the account again and says why
+              setError(friendlyError(error, "Couldn't save your photo. Try again."))
             }}
           />
         </div>
@@ -118,7 +121,7 @@ export default function Profile() {
       </dl>
       <button className="btn btn-ghost btn-block mt-3" onClick={openEdit}>Edit your details</button>
 
-      <ProfileEdit open={editing} onClose={() => setEditing(false)} profile={full} onSaved={refreshProfile} />
+      <ProfileEdit open={editing} onClose={() => setEditing(false)} profile={full} onSaved={refreshProfile} onRefused={refreshProfile} />
 
       <p className="kicker mt-5"><span className="kicker-rule">NOTIFICATIONS</span></p>
       <div className="mt-3"><NotificationToggle /></div>

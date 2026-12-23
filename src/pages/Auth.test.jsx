@@ -37,6 +37,9 @@ describe('Auth: what the club does with your details', () => {
       expect(screen.getByText(heading)).toBeInTheDocument()
     }
     expect(screen.getByText(/Ask a manager to delete your account/)).toBeInTheDocument()
+    // True only once signed off, and only while active (0039, 0062). "At any time" was not.
+    expect(screen.getByText(/Once a manager has signed you off, you can see your details and change most of them under You, for as long as your account is active\./)).toBeInTheDocument()
+    expect(screen.queryByText(/at any time/)).not.toBeInTheDocument()
   })
 
   test('signing in, where nothing new is collected, does not carry it', () => {

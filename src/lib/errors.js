@@ -45,7 +45,7 @@ function safeString(e) {
 export function isNetworkError(e) {
   const d = describeError(e)
   if (d.name === 'TimeoutError' || d.name === 'AbortError') return true
-  return /load failed|failed to fetch|networkerror|network request failed|timed out|connection appears to be offline|ERR_INTERNET_DISCONNECTED/i.test(d.message)
+  return /load failed|failed to fetch|networkerror|network request failed|timed out|connection appears to be offline|you're offline|ERR_INTERNET_DISCONNECTED/i.test(d.message)
 }
 
 // The device clock is wrong: the server-issued token looks like it's from the
@@ -90,4 +90,14 @@ export function friendlyError(e, fallback) {
   if (d.status === 413 || /too large|exceeded the maximum allowed size/i.test(d.message)) return "File too large. Choose a smaller photo."
   if (d.status != null && d.status >= 500) return 'Server unavailable. Try again shortly.'
   return fallback ?? (d.message && d.message !== 'Unknown error' ? d.message : 'Something went wrong. Try again.')
+}
+
+// Why a change to someone's OWN details did not save. An account set to Inactive
+// is refused by a row-level security rule (migration 0062). A lapsed sign-in is
+// refused with the same code but never gets as far as the rules. So nobody is
+// told they are inactive unless both line up: a rule said no, and the account
+// says so too. Pass it as it reads NOW, re-read after the refusal.
+export function ownSaveError(e, profile, fallback) {
+  if (profile?.active === false && /row-level security/i.test(describeError(e).message)) return 'Account inactive. Contact your manager.'
+  return friendlyError(e, fallback)
 }

@@ -216,3 +216,73 @@ describe('CI workflow', () => {
   })
 })
 
+
+// Three database rules and one trigger line stop an account set to Inactive from
+// changing its own details (migration 0062). CI runs no SQL, so what proves they
+// work is T52 in supabase/tests/rls_test.sql. This reads the migrations and
+// catches the way they would be lost: a later file that rewrites one of them
+// from an older copy.
+describe('a removed account cannot change its own details', () => {
+  const dir = root + 'supabase/migrations/'
+  // Comments go first. 0062 explains itself in the very words looked for here.
+  const sql = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()
+    .map((f) => readFileSync(dir + f, 'utf8').replace(/--[^\n]*/g, '')).join('\n')
+
+  // What stands between the brackets after `keyword`; undefined if it is not there.
+  const clause = (statement, keyword) => {
+    const at = statement.search(new RegExp(keyword + '\\s*\\(', 'i'))
+    if (at < 0) return undefined
+    const open = statement.indexOf('(', at)
+    for (let i = open, depth = 0; i < statement.length; i++) {
+      if (statement[i] === '(') depth++
+      if (statement[i] === ')' && --depth === 0) return statement.slice(open + 1, i).replace(/\s+/g, ' ').trim()
+    }
+    return undefined
+  }
+
+  // ALTER POLICY changes only the half it names, so the rule in force is the last
+  // word on each half, whichever file said it. CREATE POLICY starts again.
+  const inForce = (name) => {
+    let rule = {}
+    for (const [statement, verb] of sql.matchAll(new RegExp(`(create|alter)\\s+policy\\s+"?${name}"?\\s+on\\b[^;]*;`, 'gi'))) {
+      if (/create/i.test(verb)) rule = {}
+      const using = clause(statement, 'using')
+      const check = clause(statement, 'with\\s+check')
+      if (using) rule.using = using
+      if (check) rule.check = check
+    }
+    return rule
+  }
+
+  // Each rule reads "their own record, OR a manager of the club": split it there.
+  const halves = (expression) => {
+    for (let i = 0, depth = 0; i < expression.length; i++) {
+      if (expression[i] === '(') depth++
+      else if (expression[i] === ')') depth--
+      else if (depth === 0 && /^ or /i.test(expression.slice(i, i + 4))) return [expression.slice(0, i), expression.slice(i + 4)]
+    }
+    return [expression, '']
+  }
+
+  test.each(['profiles_update', 'profile_private_insert', 'profile_private_update'])('%s asks for an active account, on their own record only', (name) => {
+    const { using = '', check = '' } = inForce(name)
+    const [own, managers] = halves(check)
+    expect(own).toMatch(/= \(select auth\.uid\(\)\)/)
+    expect(own, `${name} lets a removed account change its own details`).toMatch(/\bactive\b/)
+    expect(own, `${name} would shut out someone waiting for sign-off`).not.toMatch(/approved|current_club_id|is_active_player/)
+    expect(managers, `${name} has lost its managers' half`).toMatch(/is_admin\(auth\.uid\(\)\)/)
+    expect(managers, `${name} would stop a manager bringing someone back`).not.toMatch(/\bactive\b/)
+    // Any test here beyond "is it theirs" refuses in silence: 0 rows, no error,
+    // and the app says it saved. An insert has no USING.
+    if (using) expect(halves(using)[0], `${name} would refuse in silence`).toMatch(/^\(?(profile_)?id = \(select auth\.uid\(\)\)\)?$/)
+    expect(Boolean(using)).toBe(name !== 'profile_private_insert')
+  })
+
+  test('the trigger still puts active back before those rules are checked', () => {
+    const last = [...sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+(?:"?public"?\s*\.\s*)?"?protect_profile_columns"?\s*\(/gi)].at(-1)
+    const rest = sql.slice(last.index)
+    const quote = rest.match(/\bas\s+(\$\w*\$)/i)[1]
+    const body = rest.split(quote)[1]
+    expect(body).toMatch(/if not is_admin\(auth\.uid\(\)\) then[\s\S]*?new\.active := old\.active;[\s\S]*?end if;/)
+  })
+})

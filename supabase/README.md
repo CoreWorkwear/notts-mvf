@@ -3,11 +3,12 @@
 Run order (SQL editor, top to bottom), each as its own run:
 
 1. `migrations/0001_init_schema_and_rls.sql` — tables, helpers, triggers, RLS, grants.
-2. every later numbered migration in order, `0002_*` … `0060_*`, each as its own
-   run. They are cumulative and the order matters. **Never re-run a migration
+2. every later numbered migration in order, `0002_*` … `0062_*`, each as its own
+   run (there is no 0061 here: the club website's own schema used that number).
+   They are cumulative and the order matters. **Never re-run a migration
    older than the newest one already applied.** Several of them `alter policy`
    in place (0031 above all), so replaying one silently puts back policy bodies
-   that 0034–0037 tightened, and 0033 then stops the replay part-way. If you
+   that 0034–0037 and 0062 tightened, and 0033 then stops the replay part-way. If you
    lose track of what is applied, run step 4: it names what is missing.
 3. `seed.sql` — the club, the current season (2025/26), the two teams.
 4. `tests/rls_test.sql` — the security gate. Runs in a transaction that **rolls
@@ -73,7 +74,14 @@ function, and gives `fixtures.w3w` the 120-character ceiling
 `training_sessions.w3w` already had. T50 and T51 check it; T50 also fails for
 any definer function added later without `pg_temp` in its path.
 
-Files left behind before this change are cleared with
+`0062_removed_accounts_cannot_edit_own_details.sql` stops an account set to
+Inactive changing its own name, photo, positions or contact details. It alters
+three policies and nothing else, so it can go on before or after the app build
+that words the refusal. Active people and anyone waiting for sign-off notice
+nothing. A refused save is an error (42501), never a silent 0 rows. The undo is
+in its header. After applying it, re-run step 4, where T52 checks it landed.
+
+Photo files left behind before 0059 are cleared with
 `node scripts/sweep-player-photos.mjs` (dry run by default, `--delete` to
 remove; it needs the service-role key, so run it from your own machine).
 

@@ -1,6 +1,7 @@
 import ClubImage from './ClubImage'
 import { useEffect, useRef, useState } from 'react'
 import { uploadMedia } from '../lib/storage'
+import { isPermissionDenied, ownSaveError } from '../lib/errors'
 import Toast from './Toast'
 
 // Admin image picker → resize → upload → onUploaded(publicUrl). Shows the
@@ -8,11 +9,15 @@ import Toast from './Toast'
 // A sensible default hint per shape; callers can override with `hint`.
 const defaultHint = (shape) => shape === 'round' ? 'Square photo · circular crop' : 'Landscape photo · 4:3 or 16:9'
 
-export default function ImageUpload({ folder, onUploaded, current, label = 'Upload image', shape = 'square', maxDim = 1200, multiple = false, hint, compact = false }) {
+// `account` and `onRefused` are for someone's OWN photo (You). A refusal there may
+// mean they have been set to Inactive since the page loaded, so the account is
+// read again before saying why. Elsewhere an error shows as it came.
+export default function ImageUpload({ folder, onUploaded, current, label = 'Upload image', shape = 'square', maxDim = 1200, multiple = false, hint, compact = false, account, onRefused }) {
   const inputRef = useRef(null)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(null)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(null) // a line to show, or the refusal itself, worded from the account as it is now
+  const message = !error || typeof error === 'string' ? error : ownSaveError(error, account)
   const [preview, setPreview] = useState(current ?? null)
 
   // Follow `current` when the caller points us at a different target (e.g. the
@@ -34,7 +39,8 @@ export default function ImageUpload({ folder, onUploaded, current, label = 'Uplo
         await onUploaded(url)
       }
     } catch (err) {
-      setError(err.message || 'Upload failed.')
+      if (onRefused && isPermissionDenied(err)) { await onRefused(); setError(err) }
+      else setError(err.message || 'Upload failed.')
     } finally {
       setBusy(false); setProgress(null)
       if (inputRef.current) inputRef.current.value = ''
@@ -45,7 +51,7 @@ export default function ImageUpload({ folder, onUploaded, current, label = 'Uplo
 
   return (
     <div className="iu-wrap">
-      <Toast message={error} onDismiss={() => setError(null)} />
+      <Toast message={message} onDismiss={() => setError(null)} />
       <div className="iu">
         {!multiple && !compact && (
           <div className={'iu-preview ' + shape}>
