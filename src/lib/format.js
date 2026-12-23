@@ -39,6 +39,13 @@ export function fmtDateLong(iso) {
   return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS_FULL[d.getMonth()]}`
 }
 
+// "05/03/1990", for a date of birth, where the year matters and the day doesn't
+export function fmtDob(iso) {
+  if (!iso) return '—'
+  const [y, m, d] = iso.split('-')
+  return `${d}/${m}/${y}`
+}
+
 // 'HH:MM:SS' or 'HH:MM' -> 'HH:MM'
 export function fmtKO(time) {
   if (!time) return ''

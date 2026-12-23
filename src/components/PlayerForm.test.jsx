@@ -5,7 +5,7 @@ import PlayerForm from './PlayerForm'
 import { MIN_PASSWORD } from '../lib/constants'
 import { uploadMedia, saveProfilePhoto } from '../lib/storage'
 
-const h = vi.hoisted(() => ({ calls: [], invokeResult: null }))
+const h = vi.hoisted(() => ({ calls: [], invokeResult: null, latest: null }))
 vi.mock('../lib/storage', () => ({
   uploadMedia: vi.fn(async (_file, folder) => 'https://x.supabase.co/storage/v1/object/public/media/' + folder + '/new.webp'),
   saveProfilePhoto: vi.fn(async () => ({ error: null })),
@@ -13,10 +13,12 @@ vi.mock('../lib/storage', () => ({
 vi.mock('../lib/supabase', () => {
   const qb = (table) => {
     const b = { then: (r) => Promise.resolve({ data: [], error: null }).then(r) }
-    ;['select', 'eq', 'neq', 'in', 'order'].forEach((m) => { b[m] = () => b })
+    ;['select', 'eq', 'neq', 'in', 'order', 'retry'].forEach((m) => { b[m] = () => b })
     b.update = (payload) => { h.calls.push(['update', table, payload]); return b }
     b.delete = () => { h.calls.push(['delete', table]); return b }
     b.insert = (rows) => { h.calls.push(['insert', table, rows]); return b }
+    // The look at the player as they are now, before an edit is saved.
+    b.maybeSingle = async () => ({ data: h.latest, error: null })
     return b
   }
   return {
@@ -35,7 +37,13 @@ const PLAYER = {
   role: 'player', active: true, teamKeys: ['xl'], teamIds: ['t-xl'],
 }
 
-beforeEach(() => { h.calls.length = 0; h.invokeResult = null })
+// The same player as the database has them: nobody else has changed anything.
+// (Players.jsx with a changed one is PlayersSave.test.jsx.)
+const inDatabase = ({ email, phone, dob, ec_name, ec_phone, teamIds, ...p }) => ({
+  ...p, profile_private: { email, phone, dob, ec_name, ec_phone }, team_memberships: teamIds.map((team_id) => ({ team_id, teams: null })),
+})
+
+beforeEach(() => { h.calls.length = 0; h.invokeResult = null; h.latest = inDatabase(PLAYER) })
 
 describe('PlayerForm', () => {
   test('the membership chip and signup request use the official squad name', async () => {
@@ -55,17 +63,20 @@ describe('PlayerForm', () => {
     const firstName = screen.getByDisplayValue('Joe')
     await userEvent.clear(firstName)
     await userEvent.type(firstName, 'Joey')
+    const phone = screen.getByDisplayValue('07700900000')
+    await userEvent.clear(phone)
+    await userEvent.type(phone, '07700900555')
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     const upd = h.calls.find((c) => c[0] === 'update' && c[1] === 'profiles')
     expect(upd).toBeTruthy()
-    expect(upd[2]).toMatchObject({ first_name: 'Joey' })
-    // PII never hits the club-readable table
-    for (const k of ['email', 'phone', 'dob', 'ec_name', 'ec_phone']) expect(k in upd[2]).toBe(false)
+    // PII never hits the club-readable table, and neither table is sent
+    // anything the manager didn't change (NOT-55).
+    expect(upd[2]).toEqual({ first_name: 'Joey' })
     const pv = h.calls.find((c) => c[0] === 'update' && c[1] === 'profile_private')
     expect(pv).toBeTruthy()
-    expect(pv[2]).toMatchObject({ email: 'joe@notts.test', phone: '07700900000' })
+    expect(pv[2]).toEqual({ phone: '07700900555' })
   })
 
   test('an admin cannot demote or deactivate their own row', async () => {
@@ -186,6 +197,7 @@ describe('PlayerForm — a supporter can be signed off', () => {
 
   test('the sign-off control is there for a supporter, and the save carries it', async () => {
     const onSaved = vi.fn()
+    h.latest = inDatabase(SUPPORTER)
     render(<PlayerForm open onClose={() => {}} onSaved={onSaved} player={SUPPORTER} teams={TEAMS} currentUserId="admin" />)
     await userEvent.click(screen.getByRole('button', { name: /pending sign-off/i }))
     expect(screen.getByRole('button', { name: /signed off/i })).toHaveAttribute('aria-pressed', 'true')
@@ -193,6 +205,6 @@ describe('PlayerForm — a supporter can be signed off', () => {
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     const upd = h.calls.find((c) => c[0] === 'update' && c[1] === 'profiles')
-    expect(upd[2]).toMatchObject({ is_player: false, approved: true })
+    expect(upd[2]).toEqual({ approved: true })
   })
 })

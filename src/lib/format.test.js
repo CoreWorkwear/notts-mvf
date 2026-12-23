@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
-import { hasKickedOff, fixtureConcluded, todayISO, relativeWhen, parseDate, fmtDate, fmtKO, addDaysISO } from './format'
+import { hasKickedOff, fixtureConcluded, todayISO, relativeWhen, parseDate, fmtDate, fmtDob, fmtKO, addDaysISO } from './format'
 
 // The match lifecycle keystone. Fixtures store a London wall-clock date +
 // kickoff; "now" must be read in London too, so GMT↔BST is right without any
@@ -60,6 +60,10 @@ describe('todayISO / relativeWhen — "today" is London today, not the device', 
 })
 
 describe('parsing + formatting', () => {
+  test('a date of birth is day, month, year, and a dash when there is none', () => {
+    expect(fmtDob('1990-03-05')).toBe('05/03/1990')
+    expect(fmtDob(null)).toBe('—')
+  })
   test('parseDate keeps the calendar day (no UTC shift) and fmtDate reads the UK way', () => {
     const d = parseDate('2026-03-08')
     expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2026, 2, 8])

@@ -8,6 +8,7 @@ import { logError } from '../lib/logger'
 import { friendlyError, isPermissionDenied } from '../lib/errors'
 import { saveProfilePhoto } from '../lib/storage'
 import { TEAMS } from '../lib/constants'
+import { fmtDob } from '../lib/format'
 import NotificationToggle from '../components/NotificationToggle'
 import FeelSettings from '../components/FeelSettings'
 import ImageUpload from '../components/ImageUpload'
@@ -113,7 +114,7 @@ export default function Profile() {
       <dl className="card mt-5" style={{ padding: 'var(--space-4)' }}>
         <Row label="Email" value={full.email ?? '—'} />
         <Row label="Phone" value={full.phone ?? '—'} numeric />
-        <Row label="Date of birth" value={formatDob(full.dob)} numeric />
+        <Row label="Date of birth" value={fmtDob(full.dob)} numeric />
         <Row label="Positions" value={full.positions?.join(', ') || '—'} numeric />
         <Row label="Preferred" value={full.preferred || '—'} numeric />
         <Row label="Emergency contact" value={full.ec_name || '—'} />
@@ -132,11 +133,6 @@ export default function Profile() {
   )
 }
 
-function formatDob(dob) {
-  if (!dob) return '—'
-  const [y, m, d] = dob.split('-')
-  return `${d}/${m}/${y}`
-}
 
 function Row({ label, value, numeric }) {
   return <div className="profile-field">
