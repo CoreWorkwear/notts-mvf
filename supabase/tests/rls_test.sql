@@ -1547,7 +1547,7 @@ select pg_temp.t52_try('player', 'profile_private_insert', 'missing contact row'
   $q$insert into profile_private (profile_id, email, phone) values (auth.uid(), 'changed@test.notts', '07700900118')$q$);
 
 -- Players still works on someone who is removed: put the contact row back,
--- correct their details (the fields PlayerForm sends), then bring them back.
+-- correct their details (every field PlayerForm can send), then bring them back.
 reset role; select pg_temp.act_as('a0000001-0000-0000-0000-000000000001'); set local role authenticated;
 do $$ declare n int; begin
   insert into profile_private (profile_id, email, phone)

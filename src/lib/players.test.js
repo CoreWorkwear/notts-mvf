@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { validatePlayer, diffMemberships, isSelf, isSquadMember, squadIds, squadIdsByTeam, canSetAvailability, accountStatus, holdingStatus, respondBlock, respondBlockCopy, leadFixture } from './players'
+import { validatePlayer, diffMemberships, isSelf, isSquadMember, squadIds, squadIdsByTeam, canSetAvailability, accountStatus, holdingStatus, respondBlock, respondBlockCopy, leadFixture, playerDetails, changedDetails, clashingDetails, clashCopy, detailWrites, landedDetails, landedSquads } from './players'
 import { MIN_PASSWORD } from './constants'
 
 const ok = { first_name: 'Joe', last_name: 'Morris', email: 'joe@notts.test', phone: '07700900000' }
@@ -46,6 +46,74 @@ describe('diffMemberships', () => {
   test('an undefined/null teams list is a no-op too (does not throw)', () => {
     expect(diffMemberships(['t-xl'], ['xl'], undefined)).toEqual({ toAdd: [], toRemove: [] })
     expect(diffMemberships(['t-xl'], ['xl'], null)).toEqual({ toAdd: [], toRemove: [] })
+  })
+})
+
+// NOT-55. What the form does with these is PlayersSave.test.jsx.
+describe('saving an edit: what changed, and what clashes', () => {
+  const JOE = { first_name: 'Joe', last_name: 'Morris', email: 'joe@notts.test', phone: '07700900001', dob: null, ec_name: null, ec_phone: null, preferred: null, positions: ['GK', 'CB'], role: 'player', active: true, approved: true, is_player: true }
+  const joe = playerDetails(JOE)
+
+  test('blanks and missing fields read the same however the database or the form spells them', () => {
+    expect(playerDetails({ ...JOE, dob: '', ec_name: ' ', ec_phone: undefined, preferred: '', first_name: 'Joe ' })).toEqual(joe)
+  })
+
+  test('nobody yet: an empty form for a signed-off, active squad player', () => {
+    expect(playerDetails(null)).toEqual({
+      first_name: '', last_name: '', email: '', phone: '', dob: '', preferred: '', positions: [], ec_name: '', ec_phone: '',
+      is_player: true, role: 'player', active: true, approved: true,
+    })
+  })
+
+  test('every detail the form holds is compared, so none can be typed and quietly not saved', () => {
+    const other = { first_name: 'x', last_name: 'x', email: 'x', phone: 'x', dob: 'x', preferred: 'x', positions: ['x'], ec_name: 'x', ec_phone: 'x', is_player: false, role: 'admin', active: false, approved: false }
+    expect(Object.keys(other).sort()).toEqual(Object.keys(joe).sort())
+    for (const k of Object.keys(joe)) expect(changedDetails(joe, { ...joe, [k]: other[k] })).toEqual([k])
+  })
+
+  // With no preferred position, the first one is where the squad list puts them.
+  test('positions are a change when one is added, taken away, or put in another order', () => {
+    expect(changedDetails(joe, { ...joe, positions: ['GK', 'CB'] })).toEqual([])
+    expect(changedDetails(joe, { ...joe, positions: ['CB', 'GK'] })).toEqual(['positions'])
+    expect(changedDetails(joe, { ...joe, positions: ['GK'] })).toEqual(['positions'])
+    expect(changedDetails(joe, { ...joe, positions: ['GK', 'CB', 'ST'] })).toEqual(['positions'])
+  })
+
+  test('after a save that failed, only what really went in becomes the new starting point', () => {
+    const sent = { ...joe, first_name: 'Joseph', phone: '1' }
+    expect(landedDetails(joe, sent, { ...joe, first_name: 'Joseph' })).toEqual({ ...joe, first_name: 'Joseph' }) // the phone never got there
+    expect(landedDetails(joe, sent, { ...joe, first_name: 'Jojo' })).toEqual(joe) // someone else's name, not the one sent
+    expect(landedDetails(joe, sent, { ...joe, active: false })).toEqual(joe) // not something this form sent
+  })
+
+  test('squads the same: only the ones this form tried to change are read again', () => {
+    expect(landedSquads(['xl'], ['xl'], [])).toEqual([])                  // taken out, and it went in
+    expect(landedSquads(['xl'], ['xl'], ['xl'])).toEqual(['xl'])          // it never got there
+    expect(landedSquads(['xl'], ['co'], ['xl', 'co'])).toEqual(['xl', 'co'])
+    expect(landedSquads(['xl'], ['co'], [])).toEqual(['xl'])              // someone else took them out of xl
+  })
+
+  test('a clash is the same detail changed by both, to different things', () => {
+    const mine = { ...joe, phone: '1' }
+    expect(clashingDetails(joe, mine, { ...joe, phone: '2' })).toEqual(['phone'])
+    expect(clashingDetails(joe, mine, { ...joe, phone: '1' })).toEqual([]) // both made the same change
+    expect(clashingDetails(joe, mine, joe)).toEqual([])                    // only I changed it
+    expect(clashingDetails(joe, mine, { ...joe, email: 'e', active: false })).toEqual([]) // they changed something else
+  })
+
+  test('the line names each detail and what it is now, and what saving again would do', () => {
+    expect(clashCopy(['dob'], { dob: '1990-03-05' })).toEqual({ line: 'Date of birth is now 05/03/1990.', again: 'Save again to replace it.' })
+    expect(clashCopy(['dob'], { dob: '' }).line).toBe('Date of birth is now blank.')
+    expect(clashCopy(['positions'], { positions: [] })).toEqual({ line: 'Positions are now blank.', again: 'Save again to replace them.' })
+  })
+
+  test('contact details go to the private table only, blanks as null, and an untouched table gets nothing', () => {
+    const { profiles, profile_private } = detailWrites(Object.keys(joe), joe)
+    expect(Object.keys(profile_private).sort()).toEqual(['dob', 'ec_name', 'ec_phone', 'email', 'phone'])
+    expect(Object.keys(profiles).sort()).toEqual(['active', 'approved', 'first_name', 'is_player', 'last_name', 'positions', 'preferred', 'role'])
+    expect(profile_private.dob).toBeNull()
+    expect(detailWrites(['phone'], joe)).toEqual({ profile_private: { phone: '07700900001' } })
+    expect(detailWrites(['active'], { ...joe, active: false })).toEqual({ profiles: { active: false } })
   })
 })
 

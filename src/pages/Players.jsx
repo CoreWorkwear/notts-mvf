@@ -115,7 +115,7 @@ export default function Players() {
       )}
 
       <PlayerForm
-        open={formOpen} onClose={() => setFormOpen(false)} onSaved={refetch}
+        open={formOpen} onClose={() => setFormOpen(false)} onSaved={refetch} onStale={refetch} onUnsaved={setToast}
         player={editing} teams={teams} currentUserId={user?.id}
       />
       <Sheet open={!!accountPlayer && payments.enabled} onClose={() => setAccountPlayer(null)} aria-label="Player account">

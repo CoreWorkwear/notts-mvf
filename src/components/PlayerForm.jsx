@@ -7,19 +7,24 @@ import { supabase } from '../lib/supabase'
 import { saveProfilePhoto } from '../lib/storage'
 import { teamLabel } from '../lib/teams'
 import { MIN_PASSWORD, POSITIONS } from '../lib/constants'
-import { validatePlayer, diffMemberships, isSelf } from '../lib/players'
+import { validatePlayer, diffMemberships, isSelf, playerDetails, changedDetails, clashingDetails, clashCopy, detailWrites, landedDetails, landedSquads } from '../lib/players'
+import { friendlyError } from '../lib/errors'
+import { fetchPlayer } from '../hooks/usePlayers'
 
-// Admin add/edit of a squad member. Add creates the login via a throwaway
-// signUp client (trigger builds the profile, forced player/not-eligible);
-// edit updates any field + role/eligibility/teams/active. A player can't demote
-// or deactivate themselves (DB-enforced; locked here too). Password is reset
-// (a link emailed to the player), never viewed.
+// Admin add/edit of a squad member. Add creates the login through the
+// admin-create-player Edge Function. Edit can change any field + role/squads/
+// active, and sends only the ones the manager did change (saveChanges). A player
+// can't demote or deactivate themselves (DB-enforced; locked here too). Password
+// is reset (a link emailed to the player), never viewed.
 // The squads list can't be trusted when it's empty — Players hands us [] if the
 // teams fetch failed. Saving an EDIT then would diff against nothing (see
 // diffMemberships), so the form refuses and says so instead of a clean save.
 const SQUADS_NOT_LOADED = "Squads didn't load."
 
-export default function PlayerForm({ open, onClose, onSaved, player, teams = [], currentUserId }) {
+// `onStale` (optional) tells the page its list is out of date. `onUnsaved`
+// (optional) hands it the reason a save stopped, when the sheet was closed first
+// and can't show it.
+export default function PlayerForm({ open, onClose, onSaved, onStale, onUnsaved, player, teams = [], currentUserId }) {
   const adding = !player
   const self = isSelf(player, currentUserId)
   const squadsMissing = teams.length === 0
@@ -43,12 +48,18 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
+  const [clash, setClash] = useState(null) // what someone else changed meanwhile
   const [invalid, setInvalid] = useState(new Set())
   const clearInvalid = (k) => setInvalid((s) => { if (!s.has(k)) return s; const n = new Set(s); n.delete(k); return n })
   const formRef = useRef(null)
   // The headshot this form last saved, so a second upload in the same sitting
   // clears the first rather than the one the sheet opened with.
   const photoRef = useRef(null)
+  // One opening of the form: the details and squads it opened with, which is how
+  // a save tells the manager's changes from an old copy, and what a save that
+  // failed had tried to send. A save keeps hold of its own: the sheet can be
+  // closed, and another player opened, before it has finished.
+  const sitting = useRef(null)
 
   // On a failed save, jump to (and focus) the first flagged field.
   useEffect(() => {
@@ -59,22 +70,29 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
 
   useEffect(() => {
     if (!open) return
-    setError(null); setNotice(null); setPassword(''); setInvalid(new Set())
+    setError(null); setNotice(null); setClash(null); setPassword(''); setInvalid(new Set())
     photoRef.current = player?.photo_url ?? null
-    setFirstName(player?.first_name ?? '')
-    setLastName(player?.last_name ?? '')
-    setEmail(player?.email ?? '')
-    setPhone(player?.phone ?? '')
-    setDob(player?.dob ?? '')
-    setEcName(player?.ec_name ?? '')
-    setEcPhone(player?.ec_phone ?? '')
-    setPositions(player?.positions ?? [])
-    setPreferred(player?.preferred ?? '')
+    const d = playerDetails(player)
+    sitting.current = { opened: d, squads: player?.teamIds ?? [], tried: null, told: 0 }
+    setFirstName(d.first_name)
+    setLastName(d.last_name)
+    setEmail(d.email)
+    setPhone(d.phone)
+    setDob(d.dob)
+    setEcName(d.ec_name)
+    setEcPhone(d.ec_phone)
+    setPositions(d.positions)
+    setPreferred(d.preferred)
     setTeamKeys(player?.teamKeys ?? [])
-    setRole(player?.role ?? 'player')
-    setActive(player?.active ?? true)
-    setIsPlayer(player?.is_player !== false)
-    setApproved(player?.approved ?? true) // manager-added players are signed off by default
+    setRole(d.role)
+    setActive(d.active)
+    setIsPlayer(d.is_player)
+    setApproved(d.approved)
+    return () => {
+      const form = sitting.current
+      sitting.current = null
+      if (Date.now() - form.told < 1000) onUnsaved?.(form.away) // gone before anyone could read it
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -117,8 +135,77 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
     }
   }
 
+  // Send what this manager changed and nothing else: the rest of the form may
+  // be out of date, and putting it back would undo someone else's work. Returns
+  // what to say if it stopped because someone else changed the same thing.
+  async function saveChanges(form) {
+    const mine = playerDetails({
+      first_name: firstName, last_name: lastName, email, phone, dob, ec_name: ecName, ec_phone: ecPhone,
+      positions, preferred, role, active, is_player: isPlayer, approved,
+    })
+    const ticked = diffMemberships(form.squads, teamKeys, teams)
+    if (!form.tried && !ticked.toAdd.length && !ticked.toRemove.length && !changedDetails(form.opened, mine).length) return null
+
+    const latest = await fetchPlayer(player.id).catch((e) => { throw new Error(friendlyError(e)) })
+    // Nobody there: they have been deleted. There, but no email: everyone has one
+    // and any manager can read it, so this account is not a manager any more.
+    // Either way the writes below would match no rows and look like a save.
+    if (!latest?.email) {
+      onStale?.()
+      throw new Error(latest ? 'Permission denied. Nothing was saved.' : 'Player not found. Nothing was saved.')
+    }
+    const now = playerDetails(latest)
+    if (form.tried) {
+      form.opened = landedDetails(form.opened, form.tried.details, now)
+      form.squads = landedSquads(form.squads, form.tried.squads, latest.teamIds)
+    }
+    const clashing = clashingDetails(form.opened, mine, now)
+    if (clashing.length) {
+      // They are being told now, so measure the next save against this.
+      for (const k of clashing) form.opened[k] = now[k]
+      onStale?.()
+      return clashCopy(clashing, now)
+    }
+
+    const changed = changedDetails(form.opened, mine)
+    // Duplicate-email guard (excluding this player). PII lives in
+    // profile_private (self-or-admin RLS) — only admins reach this form.
+    if (changed.includes('email')) {
+      const { data: dupe, error } = await supabase.from('profile_private').select('profile_id').eq('email', mine.email).neq('profile_id', player.id)
+      if (error) throw new Error(friendlyError(error))
+      if (dupe && dupe.length) throw new Error('Another player already uses that email.')
+    }
+
+    const { toAdd, toRemove } = diffMemberships(form.squads, teamKeys, teams)
+    form.tried = { details: mine, squads: [...toAdd, ...toRemove] }
+    const writes = detailWrites(changed, mine)
+    if (writes.profiles) {
+      const { error } = await supabase.from('profiles').update(writes.profiles).eq('id', player.id)
+      if (error) throw error
+    }
+    if (writes.profile_private) {
+      const { error } = await supabase.from('profile_private').update(writes.profile_private).eq('profile_id', player.id)
+      if (error) throw error
+    }
+    if (toRemove.length) {
+      const { error } = await supabase.from('team_memberships').delete().eq('profile_id', player.id).in('team_id', toRemove)
+      if (error) throw error
+    }
+    // Not one another manager has already given them: the database refuses it twice.
+    const newSquads = toAdd.filter((id) => !latest.teamIds.includes(id))
+    if (newSquads.length) {
+      const { error } = await supabase.from('team_memberships').insert(newSquads.map((team_id) => ({ profile_id: player.id, team_id })))
+      if (error) throw error
+    }
+    return null
+  }
+
   async function onSubmit(e) {
     e.preventDefault()
+    const form = sitting.current
+    // The second half of a double tap is not an answer to a line that has only
+    // just appeared, and here it would replace what somebody else put.
+    if (Date.now() - form.told < 1000) return
     const v = validatePlayer({ first_name: firstName, last_name: lastName, email, phone }, { needPassword: adding, password })
     if (v) {
       const bad = new Set()
@@ -137,6 +224,9 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
     // when their squad change silently didn't happen.
     if (!adding && squadsMissing) { setError(SQUADS_NOT_LOADED); return }
     setError(null); setBusy(true)
+    // Whatever stops it is said on the form, or on the page if the form has gone.
+    const onScreen = () => sitting.current === form
+    const who = `${firstName} ${lastName}`
     try {
       if (adding) {
         const meta = {
@@ -166,37 +256,18 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
         // a player who can't answer for the team they were added to.
         if (data?.warning) { onSaved(); throw new Error(data.warning) }
       } else {
-        // Duplicate-email guard (excluding this player). PII lives in
-        // profile_private (self-or-admin RLS) — only admins reach this form.
-        const { data: dupe } = await supabase.from('profile_private').select('profile_id').eq('email', email.trim()).neq('profile_id', player.id)
-        if (dupe && dupe.length) throw new Error('Another player already uses that email.')
-
-        const { error: upErr } = await supabase.from('profiles').update({
-          first_name: firstName.trim(), last_name: lastName.trim(),
-          positions, preferred: preferred || null,
-          role, active, is_player: isPlayer, approved,
-        }).eq('id', player.id)
-        if (upErr) throw upErr
-
-        const { error: pvErr } = await supabase.from('profile_private').update({
-          email: email.trim(), phone: phone.trim(), dob: dob || null,
-          ec_name: ecName.trim() || null, ec_phone: ecPhone.trim() || null,
-        }).eq('profile_id', player.id)
-        if (pvErr) throw pvErr
-
-        const { toAdd, toRemove } = diffMemberships(player.teamIds, teamKeys, teams)
-        if (toRemove.length) {
-          const { error } = await supabase.from('team_memberships').delete().eq('profile_id', player.id).in('team_id', toRemove)
-          if (error) throw error
-        }
-        if (toAdd.length) {
-          const { error } = await supabase.from('team_memberships').insert(toAdd.map((team_id) => ({ profile_id: player.id, team_id })))
-          if (error) throw error
+        const stopped = await saveChanges(form)
+        if (stopped) {
+          form.away = `${who}: nothing was saved. ${stopped.line}`
+          if (onScreen()) { form.told = Date.now(); setClash(`${stopped.line} ${stopped.again}`) } else onUnsaved?.(form.away)
+          return
         }
       }
-      onSaved(); onClose()
+      onSaved(); if (onScreen()) onClose()
     } catch (err) {
-      setError(err.message)
+      if (form.tried) onStale?.() // some of it may have gone in
+      if (onScreen()) setError(err.message)
+      else onUnsaved?.(`${who}: ${err.message}`)
     } finally {
       setBusy(false)
     }
@@ -336,6 +407,9 @@ export default function PlayerForm({ open, onClose, onSaved, player, teams = [],
         )}
 
         <div className="sheet-actions">
+          {/* Beside Save, and not a Toast, which goes after four seconds: the
+              next tap replaces what the other person put. */}
+          {clash && <p className="field-error" role="alert" style={{ marginBottom: 'var(--space-2)' }}>{clash}</p>}
           <button className="btn btn-primary btn-block" disabled={busy}>
             {busy ? 'Saving…' : adding ? 'Create player' : 'Save changes'}
           </button>

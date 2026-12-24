@@ -216,7 +216,7 @@ Bottom tab nav, mobile-first. Hardware back closes open sheets (the prototype pu
 
 **You / Profile** — self-edit name/phone/positions/preferred (email is the login, admin-changed). Shows team badges and the admin badge.
 
-**Players (admin)** — full squad records. Search, add manually (with starter password to hand over), edit any field (name, phone, DOB, email, emergency contact, positions, preferred, squads, role), reset password (a reset action — passwords are never viewable, hashed), and active/inactive toggle (inactive drops off squad/availability but stays on past results). Active and inactive shown in separate sections. Required-field validation + duplicate-email guard.
+**Players (admin)** — full squad records. Search, add manually (with starter password to hand over), edit any field (name, phone, DOB, email, emergency contact, positions, preferred, squads, role), reset password (a reset action — passwords are never viewable, hashed), and active/inactive toggle (inactive drops off squad/availability but stays on past results). Active and inactive shown in separate sections. Required-field validation + duplicate-email guard. Saving an edit sends only what the manager changed, so an old copy of the form never undoes a removal, a sign-off or a player's own new details; if someone else changed the same detail meanwhile, the first save stops and says what it is now, and the second replaces it.
 
 ---
 

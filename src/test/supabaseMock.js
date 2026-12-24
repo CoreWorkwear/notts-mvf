@@ -33,7 +33,7 @@ export function makeSupabaseMock(tables = {}) {
         return p.then(onF, onR)
       },
     }
-    ;['select', 'eq', 'neq', 'in', 'is', 'not', 'gte', 'lte', 'gt', 'lt', 'like', 'ilike', 'order', 'limit', 'range', 'match', 'or', 'filter']
+    ;['select', 'eq', 'neq', 'in', 'is', 'not', 'gte', 'lte', 'gt', 'lt', 'like', 'ilike', 'order', 'limit', 'range', 'match', 'or', 'filter', 'retry']
       .forEach((m) => { q[m] = (...args) => { call.ops.push(m); call.args = call.args ?? []; call.args.push([m, ...args]); return q } })
     ;['single', 'maybeSingle'].forEach((m) => { q[m] = () => { call.ops.push(m); single = true; return q } })
     ;['insert', 'upsert', 'update', 'delete'].forEach((m) => {

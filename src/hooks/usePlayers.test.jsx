@@ -6,7 +6,8 @@ const logError = vi.hoisted(() => vi.fn())
 vi.mock('../lib/supabase', () => ({ supabase: sb.client }))
 vi.mock('../lib/logger', () => ({ logError }))
 
-import { usePlayers } from './usePlayers'
+import { fetchPlayer, usePlayers } from './usePlayers'
+import { playerDetails } from '../lib/players'
 
 // The manager's Players list. The private fields (email, phone, date of birth,
 // emergency contact) come from profile_private, which only an admin can read,
@@ -91,5 +92,42 @@ describe('usePlayers', () => {
     await act(async () => { await result.current.refetch() })
     expect(result.current.error).toBeNull()
     expect(result.current.players).toHaveLength(1)
+  })
+})
+
+// The look PlayerForm takes at a player before it saves (NOT-55).
+describe('fetchPlayer', () => {
+  test('reads one player, in the same shape as the list', async () => {
+    const { result } = renderHook(() => usePlayers())
+    await waitFor(() => expect(result.current.players).toHaveLength(1))
+    expect(await fetchPlayer('p1')).toEqual(result.current.players[0])
+    expect(sb.calls.at(-1).args).toContainEqual(['eq', 'id', 'p1'])
+  })
+
+  test('it asks for every detail the form can change: one left out would open as a blank', async () => {
+    await fetchPlayer('p1')
+    const asked = sb.calls.at(-1).args.find(([method]) => method === 'select')[1]
+    for (const k of Object.keys(playerDetails(null))) expect(asked.match(/\w+/g)).toContain(k)
+  })
+
+  test('nobody there is null', async () => {
+    sb.setTables({ profiles: [] })
+    expect(await fetchPlayer('p1')).toBeNull()
+  })
+
+  // What PlayerForm goes by to tell that this account is not a manager any more.
+  test.each([[null], [[]]])('contact details this account may not read (%j) come back with no email', async (hidden) => {
+    sb.setTables({ profiles: [{ ...SAM, profile_private: hidden }] })
+    expect((await fetchPlayer('p1')).email).toBeNull()
+  })
+
+  test('it is one try: a repeat would hold the form on Saving', async () => {
+    await fetchPlayer('p1')
+    expect(sb.calls.at(-1).args).toContainEqual(['retry', false])
+  })
+
+  test('a failed read is thrown, never taken as nobody there', async () => {
+    sb.failWith('profiles', { message: 'permission denied', code: '42501' })
+    await expect(fetchPlayer('p1')).rejects.toMatchObject({ code: '42501' })
   })
 })

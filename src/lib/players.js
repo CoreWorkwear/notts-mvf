@@ -1,6 +1,6 @@
 // Pure helpers for the Players admin — kept out of the component so they're
 // easy to unit-test.
-import { hasKickedOff } from './format'
+import { fmtDob, hasKickedOff } from './format'
 import { MIN_PASSWORD } from './constants'
 
 // Required fields enforced in the UI (the DB enforces NOT NULL too).
@@ -31,6 +31,91 @@ export function diffMemberships(currentTeamIds, selectedKeys, teams) {
     toAdd: selectedIds.filter((id) => !current.has(id)),
     toRemove: [...current].filter((id) => !selected.has(id)),
   }
+}
+
+// ---- Saving an edit ----
+// The form can be holding an old copy: the list loads once, and a removal, a
+// sign-off or a player's own new number can land after that. Sending every field
+// back undid all of it (NOT-55), so a save sends only what the manager changed.
+
+// The details the form can change: the table each lives in (contact details
+// never go near the club-readable one) and what the form calls it. Squads are
+// not here, because diffMemberships already saves them as changes.
+const DETAILS = {
+  first_name: ['profiles', 'First name'],
+  last_name: ['profiles', 'Surname'],
+  email: ['profile_private', 'Email'],
+  phone: ['profile_private', 'Phone'],
+  dob: ['profile_private', 'Date of birth'],
+  preferred: ['profiles', 'Preferred position'],
+  ec_name: ['profile_private', 'Emergency contact'],
+  ec_phone: ['profile_private', 'Emergency phone'],
+  positions: ['profiles', 'Positions'],
+  is_player: ['profiles', 'Account type'],
+  role: ['profiles', 'Role'],
+  active: ['profiles', 'Status'],
+  approved: ['profiles', 'Sign-off'],
+}
+
+const trimmed = (v) => (v ?? '').trim()
+
+// Someone's details as the form holds them: a blank is '', and a new player gets
+// the defaults. It is what the form opens with and what a save compares against.
+export function playerDetails(p) {
+  return {
+    first_name: trimmed(p?.first_name), last_name: trimmed(p?.last_name),
+    email: trimmed(p?.email), phone: trimmed(p?.phone), dob: p?.dob ?? '',
+    preferred: p?.preferred ?? '', positions: p?.positions ?? [],
+    ec_name: trimmed(p?.ec_name), ec_phone: trimmed(p?.ec_phone),
+    is_player: p?.is_player !== false, role: p?.role ?? 'player',
+    active: p?.active ?? true, approved: p?.approved ?? true, // manager-added players are signed off by default
+  }
+}
+
+// The order of positions counts: with no preferred one, the first decides where
+// a player is listed (primaryPosition in squadList.js).
+const same = (a, b) => (Array.isArray(a) ? a.length === b.length && a.every((v, i) => v === b[i]) : a === b)
+
+export function changedDetails(from, to) {
+  return Object.keys(DETAILS).filter((k) => !same(from[k], to[k]))
+}
+
+// What this manager changed that someone else has changed too, to something
+// different, since the form opened. Never the role or the three switches: with
+// two values each, changing one lands on whatever the other person made it.
+export function clashingDetails(opened, mine, now) {
+  return changedDetails(opened, mine).filter((k) => !same(opened[k], now[k]) && !same(mine[k], now[k]))
+}
+
+// A save that failed may still have gone in: one table before the next was
+// refused, or all of it with only the reply lost. Where the database already has
+// what was sent, the next save starts from there. Otherwise putting a detail back
+// reads as no change and is never sent, and correcting it reads as a clash.
+export function landedDetails(opened, sent, now) {
+  const landed = changedDetails(opened, sent).filter((k) => same(sent[k], now[k]))
+  return { ...opened, ...Object.fromEntries(landed.map((k) => [k, now[k]])) }
+}
+
+// The same for squads, which someone is only ever in or out of.
+export function landedSquads(opened, sent, now) {
+  return [...opened.filter((id) => !sent.includes(id)), ...now.filter((id) => sent.includes(id))]
+}
+
+// "Phone is now 07700900999." and "Save again to replace it."
+export function clashCopy(keys, now) {
+  const value = (k) => (k === 'dob' && now.dob ? fmtDob(now.dob) : [now[k]].flat().join(', ')) || 'blank'
+  return {
+    line: keys.map((k) => `${DETAILS[k][1]} ${k === 'positions' ? 'are' : 'is'} now ${value(k)}.`).join(' '),
+    again: `Save again to replace ${keys.length > 1 || keys[0] === 'positions' ? 'them' : 'it'}.`,
+  }
+}
+
+// The changed details by table, blanks as NULL. A table nobody changed anything
+// on is not in it, so nothing is written there.
+export function detailWrites(keys, mine) {
+  const writes = {}
+  for (const k of keys) (writes[DETAILS[k][0]] ??= {})[k] = mine[k] === '' ? null : mine[k]
+  return writes
 }
 
 // Is this admin editing their own row? Used to lock self-demote / self-deactivate
