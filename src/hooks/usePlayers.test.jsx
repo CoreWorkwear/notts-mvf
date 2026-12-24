@@ -7,6 +7,7 @@ vi.mock('../lib/supabase', () => ({ supabase: sb.client }))
 vi.mock('../lib/logger', () => ({ logError }))
 
 import { fetchPlayer, usePlayers } from './usePlayers'
+import { playerDetails } from '../lib/players'
 
 // The manager's Players list. The private fields (email, phone, date of birth,
 // emergency contact) come from profile_private, which only an admin can read,
@@ -101,6 +102,12 @@ describe('fetchPlayer', () => {
     await waitFor(() => expect(result.current.players).toHaveLength(1))
     expect(await fetchPlayer('p1')).toEqual(result.current.players[0])
     expect(sb.calls.at(-1).args).toContainEqual(['eq', 'id', 'p1'])
+  })
+
+  test('it asks for every detail the form can change: one left out would open as a blank', async () => {
+    await fetchPlayer('p1')
+    const asked = sb.calls.at(-1).args.find(([method]) => method === 'select')[1]
+    for (const k of Object.keys(playerDetails(null))) expect(asked.match(/\w+/g)).toContain(k)
   })
 
   test('nobody there is null', async () => {

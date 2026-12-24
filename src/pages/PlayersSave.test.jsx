@@ -61,14 +61,15 @@ vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'scott'
 vi.mock('../hooks/usePaymentsRelease', () => ({ usePaymentsRelease: () => ({ enabled: false }) }))
 
 import Players from './Players'
+import { playerDetails } from '../lib/players'
 
 const user = userEvent.setup({ delay: null })
 
 // The form takes no notice of a tap in the first second after it warns about
-// somebody else's change. This is the manager having read it.
-let ahead = 0
-const clock = Date.now
-const readTheLine = () => { ahead += 1000 }
+// somebody else's change. The clock only moves when the manager reads the line,
+// so a machine that stalls between two taps can't change what they mean.
+let now = 0
+const readTheLine = () => { now += 1000 }
 
 const JOE = { id: 'joe', first_name: 'Joe', last_name: 'Morris', positions: ['GK'], preferred: 'GK', role: 'player', active: true, approved: true, is_player: true, photo_url: null, requested_teams: [] }
 const JOE_PRIVATE = { profile_id: 'joe', email: 'joe@notts.test', phone: '07700900001', dob: '1990-03-05', ec_name: 'Ann Morris', ec_phone: '07700900011' }
@@ -80,8 +81,8 @@ const squads = (id = 'joe') => sb.state.db.team_memberships.filter((m) => m.prof
 const everything = () => sb.copy(sb.state.db)
 
 beforeEach(() => {
-  ahead = 0
-  vi.spyOn(Date, 'now').mockImplementation(() => clock.call(Date) + ahead)
+  now = 1e12
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
   Object.assign(sb.state, { hold: null, holdOne: null, failOne: null, failSelect: null, hidePrivate: false, refuse: null, loseReply: null, writes: [] })
   sb.state.db = sb.copy({
     teams: [{ id: 't-xl', key: 'xl', label: 'XL 11s', is_first_team: true }, { id: 't-co', key: 'community', label: 'Community', is_first_team: false }],
@@ -133,6 +134,10 @@ const DETAILS = [
 ]
 const rowWith = (key) => (key in JOE_PRIVATE ? contact() : profile())
 const CAN_CLASH = DETAILS.filter((d) => d.told)
+
+test('every detail the form can change is in the table above, so each one is tried below', () => {
+  expect(DETAILS.map((d) => d.key).sort()).toEqual(Object.keys(playerDetails(null)).sort())
+})
 
 describe('an old copy of the form undoes nothing', () => {
   test('another manager removed them: correcting the phone number leaves them Inactive', async () => {
@@ -244,6 +249,27 @@ describe('what a manager changes still saves', () => {
     expect(profile()).toMatchObject({ preferred: null, positions: [] })
   })
 
+  test('taken out of a squad, and nobody else with them', async () => {
+    await openPlayers()
+    sb.state.db.team_memberships.push({ profile_id: 'nat', team_id: 't-xl' })
+    await edit()
+    await tap('1st Team')
+    await save()
+    await saved()
+    expect(squads()).toEqual([])
+    expect(squads('nat')).toEqual(['t-co', 't-xl'])
+  })
+
+  test('a required detail left blank stops the whole save', async () => {
+    await openPlayers()
+    await edit()
+    retype('07700900001', '')
+    await tap('Community')
+    await save()
+    expect(screen.getByRole('alert')).toHaveTextContent('Phone is required.')
+    expect(sb.state.writes).toEqual([])
+  })
+
   test('squads added and taken away in the same save', async () => {
     await openPlayers()
     await edit()
@@ -279,6 +305,28 @@ describe('an email somebody else already uses', () => {
   })
 })
 
+describe('two managers and different squads', () => {
+  test('taken out of one by someone else: adding them to the other does not put them back', async () => {
+    await openPlayers()
+    sb.state.db.team_memberships = [{ profile_id: 'nat', team_id: 't-co' }]
+    await edit()
+    await tap('Community')
+    await save()
+    await saved()
+    expect(squads()).toEqual(['t-co'])
+  })
+
+  test('put in one by someone else: taking them out of the other leaves them in it', async () => {
+    await openPlayers()
+    sb.state.db.team_memberships.push({ profile_id: 'joe', team_id: 't-co' })
+    await edit()
+    await tap('1st Team')
+    await save()
+    await saved()
+    expect(squads()).toEqual(['t-co'])
+  })
+})
+
 describe('two managers and the same squad', () => {
   test('both add it: the second save goes through, with no database error', async () => {
     await openPlayers()
@@ -306,7 +354,7 @@ describe('two managers and the same squad', () => {
 describe('someone else changed the same detail', () => {
   test.each(CAN_CLASH.map((d) => [d.key, d]))('%s: the first save stops and says what it is now, the second goes in', async (key, d) => {
     await openPlayers()
-    rowWith(key)[key] = d.theirs
+    for (const o of DETAILS) rowWith(o.key)[o.key] = o.theirs
     const before = everything()
     const form = await edit()
     await d.change()
@@ -321,7 +369,8 @@ describe('someone else changed the same detail', () => {
     readTheLine()
     await save()
     await saved()
-    expect(rowWith(key)[key]).toEqual(d.mine)
+    before[key in JOE_PRIVATE ? 'profile_private' : 'profiles'][0][key] = d.mine
+    expect(sb.state.db).toEqual(before) // that one, and nothing else others had changed
   })
 
   test('nothing goes in with the first save, not even what nobody else touched', async () => {
@@ -394,14 +443,16 @@ describe('someone else changed the same detail', () => {
     expect(sb.state.writes).toEqual([])
   })
 
+  // The email is looked up as well, and finding it on this player is not a clash.
   test('both made the same change: nothing to say', async () => {
     await openPlayers()
-    contact().phone = '07700900111'
+    Object.assign(contact(), { phone: '07700900111', email: 'joe.m@notts.test' })
     await edit()
     retype('07700900001', '07700900111')
+    retype('joe@notts.test', 'joe.m@notts.test')
     await save()
     await saved()
-    expect(contact().phone).toBe('07700900111')
+    expect(contact()).toMatchObject({ phone: '07700900111', email: 'joe.m@notts.test' })
   })
 
   test('a double tap on Save is not an answer to a line nobody has had time to read', async () => {
@@ -533,6 +584,22 @@ describe('a save that failed, but went in', () => {
     await saved()
     expect(profile().active).toBe(true)
     expect(contact().phone).toBe('07700900111')
+  })
+
+  test('trying again still sends only what was changed', async () => {
+    await openPlayers()
+    for (const o of DETAILS) if (o.key !== 'phone') rowWith(o.key)[o.key] = o.theirs
+    sb.state.db.team_memberships.push({ profile_id: 'joe', team_id: 't-co' })
+    const expected = everything()
+    await edit()
+    retype('07700900001', '07700900111')
+    sb.state.refuse = 'profile_private'
+    await save()
+    sb.state.refuse = null
+    await save()
+    await saved()
+    expected.profile_private[0].phone = '07700900111'
+    expect(sb.state.db).toEqual(expected)
   })
 
   test('all of it, with the reply lost: putting it back is sent too', async () => {

@@ -11,12 +11,11 @@ import { validatePlayer, diffMemberships, isSelf, playerDetails, changedDetails,
 import { friendlyError } from '../lib/errors'
 import { fetchPlayer } from '../hooks/usePlayers'
 
-// Admin add/edit of a squad member. Add creates the login via a throwaway
-// signUp client (trigger builds the profile, forced player/not-eligible);
-// edit can change any field + role/squads/active, and sends only the ones the
-// manager did change (saveChanges). A player can't demote
-// or deactivate themselves (DB-enforced; locked here too). Password is reset
-// (a link emailed to the player), never viewed.
+// Admin add/edit of a squad member. Add creates the login through the
+// admin-create-player Edge Function. Edit can change any field + role/squads/
+// active, and sends only the ones the manager did change (saveChanges). A player
+// can't demote or deactivate themselves (DB-enforced; locked here too). Password
+// is reset (a link emailed to the player), never viewed.
 // The squads list can't be trusted when it's empty — Players hands us [] if the
 // teams fetch failed. Saving an EDIT then would diff against nothing (see
 // diffMemberships), so the form refuses and says so instead of a clean save.
